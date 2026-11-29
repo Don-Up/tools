@@ -399,6 +399,10 @@
         <span class="hintline" id="cacheInfo"></span>
     </div>
     <div class="row">
+        <label>额度统计</label>
+        <span class="hintline" id="usageInfo"></span>
+    </div>
+    <div class="row">
         <button id="btnCloseSettings">关闭</button>
         <span class="hintline">设置保存在 localStorage;key 只存在本机浏览器里。</span>
     </div>
@@ -457,6 +461,7 @@ const LS_ENTRIES = "book.entries";
 const LS_INDEX = "book.index";
 const LS_SETTINGS = "book.settings";
 const LS_VOICES = "book.voices";
+const LS_USAGE = "book.usage";
 
 // ---------------------------------------------------------------- DOM
 
@@ -1232,6 +1237,7 @@ async function fetchAudio(text, voiceName, style, rate, volume) {
         throw new Error(`Azure 返回 ${res.status}${detail ? ": " + detail : ""}`);
     }
     const blob = await res.blob();
+    addUsage(text.length);     // Azure 按输入字符计费,SSML 标签不算
     return { url: URL.createObjectURL(blob), size: blob.size };
 }
 
@@ -1290,6 +1296,50 @@ function updateCacheInfo() {
     const size = kb > 1024 ? (kb / 1024).toFixed(1) + " MB" : Math.round(kb) + " KB";
     const el = $("cacheInfo");
     if (el) el.textContent = audioCache.size ? `已缓存 ${audioCache.size} 条 / ${size}` : "";
+}
+
+// ---------------- 额度统计 ----------------
+// Azure 按"输入字符数"计费(SSML 标签不算),F0 免费层每月 50 万字符
+const F0_CHARS_PER_MONTH = 500000;
+const PRICE_PER_MILLION = 16;      // 美元 / 百万字符(神经网络音色,各区域略有浮动)
+
+let usage = { month: "", chars: 0, n: 0 };
+
+function currentMonth() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function loadUsage() {
+    try {
+        const o = JSON.parse(localStorage.getItem(LS_USAGE) || "{}") || {};
+        usage = { month: o.month || "", chars: o.chars || 0, n: o.n || 0 };
+    } catch (e) {
+        usage = { month: "", chars: 0, n: 0 };
+    }
+    if (usage.month !== currentMonth()) usage = { month: currentMonth(), chars: 0, n: 0 };  // 换月清零
+    saveUsage();
+}
+
+function saveUsage() {
+    try { localStorage.setItem(LS_USAGE, JSON.stringify(usage)); } catch (e) { /* 忽略 */ }
+}
+
+function addUsage(chars) {
+    usage.chars += chars || 0;
+    usage.n += 1;
+    saveUsage();
+    updateUsageInfo();
+}
+
+function updateUsageInfo() {
+    const el = $("usageInfo");
+    if (!el) return;
+    const pct = (usage.chars / F0_CHARS_PER_MONTH) * 100;
+    const cost = (usage.chars / 1e6) * PRICE_PER_MILLION;
+    el.textContent = `本月已用 ${usage.chars.toLocaleString()} 字符 / ${usage.n.toLocaleString()} 次合成`
+        + ` · F0 上限 ${F0_CHARS_PER_MONTH.toLocaleString()} 字符的 ${pct.toFixed(2)}%`
+        + ` · 折合约 $${cost.toFixed(3)}`;
 }
 
 // 读完了:所有词(包括最后一个)都算读过,一起变灰
@@ -2005,6 +2055,8 @@ function applySettingsToUi() {
 }
 
 restoreEntries();
+loadUsage();
+updateUsageInfo();
 applySettingsToUi();
 buildSlides();
 scrollToSlide(index, false);
