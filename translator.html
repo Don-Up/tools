@@ -326,73 +326,97 @@
         localStorage.setItem("usePyComments", usePyComments)
     })
 
-    // 提取 Python 注释：逐行读取 # 或 """ 右侧的文本
+    // 提取 Python/JS 注释：逐行读取 # 或 // 或 """ 右侧的文本
     function extractPyComments(text) {
         const comments = []
         let inDoc = false
         let docBuf = []
 
-        for (const rawLine of text.split("\n")) {
-            const line = rawLine.trim()
-            const q = line.indexOf('"""')
+        const pushComment = (s) => {
+            const c = (s || "").trim()
+            if (c) comments.push(c)
+        }
 
-            if (q !== -1) {
-                if (inDoc) {
-                    // 正在 docstring 中，遇到 """ 表示结束
-                    docBuf.push(line.slice(0, q))
-                    const doc = docBuf.join(" ").trim()
-                    if (doc) comments.push(doc)
-                    docBuf = []
-                    inDoc = false
-                    // 闭合符之后可能还有内容
-                    let after = line.slice(q + 3)
-                    const e = after.indexOf('"""')
-                    if (e !== -1) {
-                        after = after.slice(e + 3)
-                    }
-                    const h = after.indexOf("#")
-                    if (h !== -1) {
-                        const c = after.slice(h + 1).trim()
-                        if (c) comments.push(c)
-                    }
-                } else {
-                    const after = line.slice(q + 3)
-                    const e = after.indexOf('"""')
-                    if (e !== -1) {
-                        // 单行 docstring
-                        const doc = after.slice(0, e).trim()
-                        if (doc) comments.push(doc)
-                        // 同一行 """ 之后可能还有行内注释
-                        const rest = after.slice(e + 3)
-                        const h = rest.indexOf("#")
-                        if (h !== -1) {
-                            const c = rest.slice(h + 1).trim()
-                            if (c) comments.push(c)
-                        }
-                    } else {
-                        // 开启多行 docstring
-                        inDoc = true
-                        docBuf = [after]
-                    }
+        // 判断 // 是整除运算符还是行注释
+        const isFloorDivision = (line, idx) => {
+            const before = line.slice(0, idx).replace(/\s+$/, "")
+            if (!before) return false
+            const last = before[before.length - 1]
+            if (!/[A-Za-z0-9_\)\]]/.test(last)) return false
+            const after = line.slice(idx + 2).trim()
+            if (!after) return true
+            const m = after.match(/^([\w.]+\)?)([\s\S]*)$/)
+            if (!m) return false
+            const rest = m[2].trim()
+            if (!rest) return true                                   // a // b
+            if (rest.startsWith("#") || rest.startsWith("//")) return true   // 后面跟的是另一种注释
+            return /^[+\-*/%&|^<>=(,]/.test(rest)                     // 后面是运算符 -> 整除表达式
+        }
+
+        // 扫描一行，跳过字符串字面量中的 # 与 //
+        const scan = (line, from) => {
+            let i = from
+            let inString = null
+            while (i < line.length) {
+                const ch = line[i]
+                if (inString) {
+                    if (ch === "\\") { i += 2; continue }
+                    if (ch === inString) inString = null
+                    i++
+                    continue
                 }
-                continue
-            }
-
-            if (inDoc) {
-                docBuf.push(line)
-                continue
-            }
-
-            const h = line.indexOf("#")
-            if (h !== -1) {
-                const c = line.slice(h + 1).trim()
-                if (c) comments.push(c)
+                if (ch === "#") {
+                    pushComment(line.slice(i + 1))
+                    return
+                }
+                if (ch === "/" && line[i + 1] === "/") {
+                    if (!isFloorDivision(line, i)) {
+                        pushComment(line.slice(i + 2))
+                        return
+                    }
+                    i += 2
+                    continue
+                }
+                if (ch === '"' && line.slice(i, i + 3) === '"""') {
+                    const end = line.indexOf('"""', i + 3)
+                    if (end !== -1) {
+                        pushComment(line.slice(i + 3, end))
+                        i = end + 3
+                        continue
+                    }
+                    inDoc = true
+                    docBuf = [line.slice(i + 3)]
+                    return
+                }
+                if (ch === '"' || ch === "'") {
+                    inString = ch
+                    i++
+                    continue
+                }
+                i++
             }
         }
 
+        for (const rawLine of text.split("\n")) {
+            const line = rawLine.trim()
+            if (inDoc) {
+                const end = line.indexOf('"""')
+                if (end === -1) {
+                    docBuf.push(line)
+                    continue
+                }
+                docBuf.push(line.slice(0, end))
+                pushComment(docBuf.join(" "))
+                docBuf = []
+                inDoc = false
+                scan(line, end + 3)   // 闭合符之后可能还有行内注释
+                continue
+            }
+            scan(line, 0)
+        }
+
         if (inDoc && docBuf.length) {
-            const doc = docBuf.join(" ").trim()
-            if (doc) comments.push(doc)
+            pushComment(docBuf.join(" "))
         }
         return comments
     }
