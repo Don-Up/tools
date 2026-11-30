@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>mermaid-labels</title>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html, body {
+            height: 100%;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1e1e1e;
+            color: #e0e0e0;
+            overflow: hidden;
+        }
+
+        .app {
+            display: flex;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* ---------- 左侧:图 ---------- */
+        .left {
+            flex: 1 1 auto;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* 右上角小角标:当前显示的是原文还是字母版 */
+        .mode {
+            position: absolute;
+            top: 10px;
+            right: 14px;
+            z-index: 5;
+            padding: 3px 10px;
+            border-radius: 10px;
+            font-size: 12px;
+            background: rgba(0, 191, 255, 0.15);
+            color: #00BFFF;
+            border: 1px solid rgba(0, 191, 255, 0.5);
+            user-select: none;
+            pointer-events: none;
+        }
+
+        .mode.original {
+            background: rgba(255, 152, 0, 0.15);
+            color: #ff9800;
+            border-color: rgba(255, 152, 0, 0.55);
+        }
+
+        .diagram {
+            flex: 1 1 auto;
+            min-height: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: auto;
+            padding: 20px;
+        }
+
+        .diagram > svg {
+            max-width: 100% !important;
+            max-height: 100% !important;
+            width: auto !important;
+            height: auto !important;
+        }
+
+        .src {
+            flex: 0 0 auto;
+            max-height: 32vh;
+            overflow: auto;
+            border-top: 1px solid #333;
+            background: #232323;
+        }
+
+        .src > summary {
+            cursor: pointer;
+            padding: 8px 16px;
+            font-size: 13px;
+            color: #888;
+            user-select: none;
+        }
+
+        .src > pre {
+            padding: 0 16px 16px;
+            font-family: 'Consolas', 'Monaco', monospace;
+            font-size: 13px;
+            line-height: 1.6;
+            color: #b0bec5;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        /* ---------- 右侧:映射表 ---------- */
+        .right {
+            flex: 0 0 380px;
+            max-width: 42vw;
+            border-left: 1px solid #333;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: #212121;
+        }
+
+        .right h2 {
+            flex: 0 0 auto;
+            font-size: 15px;
+            font-weight: 600;
+            padding: 12px 16px;
+            border-bottom: 1px solid #333;
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+        }
+
+        .right h2 span {
+            font-size: 12px;
+            font-weight: normal;
+            color: #777;
+        }
+
+        .map-list {
+            flex: 1 1 auto;
+            overflow-y: auto;
+            padding: 8px;
+            scrollbar-width: thin;
+            scrollbar-color: #4a4a4a #262626;
+        }
+
+        .map-item {
+            display: flex;
+            gap: 10px;
+            align-items: flex-start;
+            padding: 8px 10px;
+            border-radius: 6px;
+            margin-bottom: 4px;
+            background: #262626;
+        }
+
+        .map-item:hover {
+            background: #2c2c2c;
+        }
+
+        .map-key {
+            flex: 0 0 auto;
+            min-width: 26px;
+            height: 26px;
+            padding: 0 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 5px;
+            background: #00BFFF;
+            color: #10222b;
+            font-weight: 700;
+            font-size: 14px;
+            font-family: 'Consolas', 'Monaco', monospace;
+        }
+
+        .map-text {
+            flex: 1 1 auto;
+            min-width: 0;
+            font-size: 14px;
+            line-height: 1.5;
+            color: #e0e0e0;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        /* ---------- 提示 / 错误 ---------- */
+        .hint {
+            color: #888;
+            font-size: 22px;
+            text-align: center;
+            line-height: 1.9;
+        }
+
+        .hint kbd {
+            display: inline-block;
+            font-family: inherit;
+            background: #2c2c2c;
+            border: 1px solid #444;
+            border-radius: 4px;
+            padding: 2px 8px;
+            color: #b0bec5;
+        }
+
+        .error {
+            color: #ef5350;
+            font-size: 14px;
+            text-align: left;
+            white-space: pre-wrap;
+            max-width: 90%;
+            background: #2c2c2c;
+            border: 1px solid #444;
+            border-radius: 6px;
+            padding: 14px 18px;
+            font-family: 'Consolas', 'Monaco', monospace;
+        }
+
+        .empty {
+            color: #666;
+            font-size: 13px;
+            text-align: center;
+            padding: 24px 12px;
+            line-height: 1.8;
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+    <section class="left">
+        <div class="mode" id="mode">字母</div>
+        <div class="diagram" id="diagram"></div>
+        <details class="src" id="srcBox">
+            <summary>改写后的 mermaid 代码</summary>
+            <pre id="src"></pre>
+        </details>
+    </section>
+
+    <aside class="right">
+        <h2>文本映射 <span id="count"></span></h2>
+        <div class="map-list" id="mapList"></div>
+    </aside>
+</div>
+
+<script>
+    'use strict';
+
+    const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+    const diagram = document.getElementById('diagram');
+    const mapList = document.getElementById('mapList');
+    const srcPre = document.getElementById('src');
+    const srcBox = document.getElementById('srcBox');
+    const modeBadge = document.getElementById('mode');
+    const countEl = document.getElementById('count');
+
+    let originalCode = '';   // 用户粘贴的原始代码
+    let mappedCode = '';     // 把块文本换成字母后的代码
+    let labelMap = new Map(); // 字母 -> 原始块文本
+    let showOriginal = false; // true = 显示原文,false = 显示字母版
+    let renderCounter = 0;
+
+    if (window.mermaid) {
+        window.mermaid.initialize({
+            startOnLoad: false,
+            theme: 'dark',
+            securityLevel: 'strict',
+            themeVariables: {
+                fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+                background: '#1e1e1e',
+                primaryColor: '#252525',
+                primaryTextColor: '#e0e0e0',
+                primaryBorderColor: '#4fc3f7',
+                lineColor: '#81c784',
+                secondaryColor: '#2c2c2c',
+                tertiaryColor: '#1e1e1e',
+            },
+        });
+    }
+
+    // ---------------------------------------------------------------
+    // 解析:找出所有被引号包起来的块文本,换成短字母
+    // ---------------------------------------------------------------
+
+    const ID_CHAR = /[\p{L}\p{N}_]/u;
+    const ID_START = /^[\p{L}_]/u;
+
+    // 引号前面是这些符号时才算"块文本":[ { ( > |
+    // 或者引号后面紧跟箭头(A -- "文字" --> B)
+    // 不是的(比如 click A "https://..."、注释里的引号)原样保留
+    function isLabelQuote(code, quoteStart, quoteEnd) {
+        let p = quoteStart - 1;
+        while (p >= 0 && /\s/.test(code[p])) p--;
+        if (p >= 0 && '[{(>|'.includes(code[p])) return true;
+        return /^\s*-{1,2}>/.test(code.slice(quoteEnd + 1));
+    }
+
+    // 从引号往前找节点 id:A["x"] / A(("x")) / A[("x")] / A{"x"} / A>"x"]
+    // 找不到 id 的(比如边上的 |"文字"|)返回 null
+    function findNodeId(code, quoteStart) {
+        let p = quoteStart - 1;
+        while (p >= 0 && /\s/.test(code[p])) p--;
+        if (p < 0) return null;
+        if (code[p] === '|') return null; // 边标签没有节点 id
+        if (!'[{(>|'.includes(code[p])) return null;
+
+        // 跳过可能存在的第二层括号( [[ ]] / [( )] / (( )) )
+        let q = p - 1;
+        while (q >= 0 && /\s/.test(code[q])) q--;
+        if (q >= 0 && '[{('.includes(code[q])) {
+            q--;
+            while (q >= 0 && /\s/.test(code[q])) q--;
+        }
+
+        let end = q + 1;
+        while (q >= 0 && ID_CHAR.test(code[q])) q--;
+        const id = code.slice(q + 1, end);
+        return ID_START.test(id) ? id : null;
+    }
+
+    // 第一遍:收集所有带引号的块
+    function collectLabels(code) {
+        const found = [];
+        let i = 0;
+        while (i < code.length) {
+            if (code[i] !== '"') { i++; continue; }
+            let j = i + 1;
+            while (j < code.length) {
+                if (code[j] === '\\') { j += 2; continue; }
+                if (code[j] === '"') break;
+                j++;
+            }
+            if (j >= code.length) break; // 引号没闭合
+            if (!isLabelQuote(code, i, j)) { i = j + 1; continue; } // 不是块文本,原样留着
+            found.push({
+                start: i + 1,
+                end: j,
+                text: code.slice(i + 1, j),
+                id: findNodeId(code, i),
+            });
+            i = j + 1;
+        }
+        return found;
+    }
+
+    // 第二遍:分配字母并改写代码
+    function rewriteLabels(code) {
+        const labels = collectLabels(code);
+        const map = new Map();
+        const usedKeys = new Set();
+        const nodeIds = new Set(labels.map(l => l.id).filter(Boolean));
+
+        let letterIdx = 0;
+        const nextLetter = () => {
+            while (letterIdx < LETTERS.length) {
+                const ch = LETTERS[letterIdx++];
+                if (!usedKeys.has(ch) && !nodeIds.has(ch)) return ch;
+            }
+            return 'X' + (++letterIdx);
+        };
+
+        let out = '';
+        let cursor = 0;
+        for (const label of labels) {
+            let key;
+            if (label.id && (!map.has(label.id) || map.get(label.id) === label.text)) {
+                // 同一个节点重复出现且文本一致 -> 复用同一个字母
+                key = label.id;
+            } else {
+                // id 冲突(同名不同文)或没有 id(边标签) -> 用空闲字母
+                key = nextLetter();
+                while (usedKeys.has(key)) key = nextLetter();
+            }
+            usedKeys.add(key);
+            map.set(key, label.text);
+            out += code.slice(cursor, label.start) + key;
+            cursor = label.end;
+        }
+        out += code.slice(cursor);
+        return { code: out, map };
+    }
+
+    // ---------------------------------------------------------------
+    // 渲染
+    // ---------------------------------------------------------------
+
+    function showHint() {
+        diagram.innerHTML = '';
+        const hint = document.createElement('div');
+        hint.className = 'hint';
+        hint.innerHTML = '按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴 mermaid 流程图代码<br>按 <kbd>S</kbd> 切换原文 / 字母版';
+        diagram.appendChild(hint);
+    }
+
+    function showError(msg) {
+        diagram.innerHTML = '';
+        const err = document.createElement('div');
+        err.className = 'error';
+        err.textContent = msg;
+        diagram.appendChild(err);
+    }
+
+    function renderMap() {
+        mapList.innerHTML = '';
+        countEl.textContent = labelMap.size ? labelMap.size + ' 条' : '';
+        if (labelMap.size === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'empty';
+            empty.textContent = '没有找到被引号包裹的块文本。';
+            mapList.appendChild(empty);
+            return;
+        }
+        for (const [key, text] of labelMap) {
+            const item = document.createElement('div');
+            item.className = 'map-item';
+
+            const k = document.createElement('div');
+            k.className = 'map-key';
+            k.textContent = key;
+            k.title = key;
+
+            const t = document.createElement('div');
+            t.className = 'map-text';
+            // <br/> 当成换行显示,其余按原样
+            t.textContent = String(text).replace(/<br\s*\/?>/gi, '\n');
+
+            item.appendChild(k);
+            item.appendChild(t);
+            mapList.appendChild(item);
+        }
+    }
+
+    // 粘贴的代码可能没有流程图头部,补一个
+    function ensureHeader(code) {
+        const first = String(code).trim().split('\n')[0].trim();
+        if (/^(flowchart|graph)\b/i.test(first)) return code;
+        return 'flowchart TD\n' + code;
+    }
+
+    async function renderDiagram(code) {
+        if (!window.mermaid) {
+            showError('mermaid.js 未加载,请检查网络');
+            return;
+        }
+        const id = 'mermaid-' + (++renderCounter);
+        try {
+            const result = await window.mermaid.render(id, code);
+            const svg = typeof result === 'string' ? result : result.svg;
+            diagram.innerHTML = svg;
+        } catch (err) {
+            const message = (err && (err.message || err.str || err.toString())) || '未知错误';
+            showError('mermaid 语法错误:\n\n' + message);
+        }
+    }
+
+    function refresh() {
+        renderMap();
+        const code = showOriginal ? originalCode : mappedCode;
+        srcPre.textContent = code;
+        srcBox.querySelector('summary').textContent = showOriginal ? '原始 mermaid 代码' : '改写后的 mermaid 代码';
+        modeBadge.textContent = showOriginal ? '原文' : '字母';
+        modeBadge.classList.toggle('original', showOriginal);
+        if (!originalCode) { showHint(); return; }
+        renderDiagram(code);
+    }
+
+    function handlePaste(text) {
+        // 顺手去掉 markdown 代码围栏
+        const cleaned = String(text).trim().replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/```\s*$/, '');
+        originalCode = ensureHeader(cleaned.trim());
+        const result = rewriteLabels(originalCode);
+        mappedCode = result.code;
+        labelMap = result.map;
+        showOriginal = false; // 每次粘贴都先显示字母版
+        refresh();
+    }
+
+    // ---------------------------------------------------------------
+    // 事件
+    // ---------------------------------------------------------------
+
+    document.addEventListener('paste', async (e) => {
+        e.preventDefault();
+        const cd = e.clipboardData || window.clipboardData;
+        let text = cd ? cd.getData('text') : '';
+        if (!text) {
+            // 少数环境(内嵌 webview / 某些编辑器)不给 clipboardData,退回剪贴板 API
+            text = await readClipboard();
+        }
+        if (!text || !text.trim()) {
+            showError('剪贴板里没有读到文本,请重新复制后再按 Ctrl+V');
+            return;
+        }
+        handlePaste(text);
+    });
+
+    async function readClipboard() {
+        try {
+            if (navigator.clipboard && navigator.clipboard.readText) {
+                return await navigator.clipboard.readText();
+            }
+        } catch (err) {
+            // 权限被拒 / 非安全上下文,忽略
+        }
+        return '';
+    }
+
+    // S 键切换:原文 <-> 字母版
+    document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+        if (String(e.key).toLowerCase() !== 's') return;
+        if (!originalCode) return;
+        e.preventDefault();
+        showOriginal = !showOriginal;
+        refresh();
+    });
+
+    // 粘贴的内容不是 mermaid 也会给提示,而不是静默失败
+    window.addEventListener('error', (e) => {
+        showError('脚本错误:\n' + (e.message || '未知错误'));
+    });
+
+    showHint();
+</script>
+</body>
+</html>

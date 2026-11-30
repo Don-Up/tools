@@ -217,6 +217,12 @@
                 <label for="pyCheckbox">Py Comments</label>
                 <input type="checkbox" id="pyCheckbox">
             </div>
+            <div style="margin-top: 8px; display: flex; align-items: center; gap: 6px;">
+                <label for="loopMaxSeconds">Loop Max(s)</label>
+                <input type="number" id="loopMaxSeconds" min="0" step="1" value="0"
+                       title="Looping 模式播放的最大秒数,0 表示不限制"
+                       style="width: 60px; padding: 3px 6px; font-size: 12px; background-color: #2c2c2c; color: #fff; border: 1px solid #444; border-radius: 4px;">
+            </div>
             <div class="speed-control" style="margin-top: 5px;">
                 <label for="speedRange" class="speed-label">Speed: <span id="speedValue">1.0</span></label>
                 <input type="range" id="speedRange" min="0.5" max="2" step="0.1" value="1.0">
@@ -240,6 +246,10 @@
     let isPaused = false;
     let utteranceRef = null;
     let speechSpeed = localStorage.getItem('speechSpeed') || 1.0; // 默认语速
+    let loopMaxSeconds = 0;      // Looping 最长播放秒数,0 = 不限制
+    let loopStartTime = 0;        // 本次循环开始的时间戳
+    let loopTimer = null;         // 到点自动停止的定时器
+    let loopRunning = false;      // 当前是否正在循环播放
 
     document.getElementById("title").addEventListener('click', function () {
         stop()
@@ -325,6 +335,55 @@
         usePyComments = cbPy.checked
         localStorage.setItem("usePyComments", usePyComments)
     })
+
+    // Looping 最长播放秒数:0 = 不限制
+    const loopMaxInput = document.getElementById('loopMaxSeconds')
+    loopMaxSeconds = parseInt(localStorage.getItem('loopMaxSeconds') || '0', 10)
+    if (isNaN(loopMaxSeconds) || loopMaxSeconds < 0) loopMaxSeconds = 0
+    loopMaxInput.value = loopMaxSeconds
+    loopMaxInput.addEventListener('input', () => {
+        let v = parseInt(loopMaxInput.value, 10)
+        if (isNaN(v) || v < 0) v = 0
+        loopMaxSeconds = v
+        localStorage.setItem('loopMaxSeconds', loopMaxSeconds)
+        // 正在循环时改值,按新的秒数重新计时
+        if (loopRunning) startLoopTimer()
+    })
+
+    // 开始/重置自动停止定时器
+    function startLoopTimer() {
+        if (loopTimer !== null) {
+            clearTimeout(loopTimer)
+            loopTimer = null
+        }
+        loopStartTime = Date.now()
+        if (loopMaxSeconds > 0) {
+            loopTimer = setTimeout(() => {
+                loopTimer = null
+                stop()   // 时间到,自动停止播放
+            }, loopMaxSeconds * 1000)
+        }
+    }
+
+    function clearLoopTimer() {
+        if (loopTimer !== null) {
+            clearTimeout(loopTimer)
+            loopTimer = null
+        }
+    }
+
+    // 丢弃上一轮的计时:定时器、起始时间、循环标记全清掉
+    function discardLoopTimer() {
+        clearLoopTimer()
+        loopStartTime = 0
+        loopRunning = false
+    }
+
+    // 循环是否已经超时
+    function loopTimedOut() {
+        if (loopMaxSeconds <= 0) return false
+        return (Date.now() - loopStartTime) / 1000 >= loopMaxSeconds
+    }
 
     // 提取 Python/JS 注释：逐行读取 # 或 // 或 """ 右侧的文本
     function extractPyComments(text) {
@@ -463,13 +522,19 @@
                     utterance.voice = voices[selectedVoice];
                 }
                 if (loop) {
-                    utterance.onend = () => speakText(text, true, utterance);
+                    utterance.onend = () => {
+                        if (loopTimedOut()) { stop(); return }
+                        speakText(text, true, utterance);
+                    };
                 }
                 speechSynthesis.speak(utterance);
                 return utterance;
             } else {
                 if (loop) {
-                    utteranceRef.onend = () => speakText(text, true, utteranceRef);
+                    utteranceRef.onend = () => {
+                        if (loopTimedOut()) { stop(); return }
+                        speakText(text, true, utteranceRef);
+                    };
                 }
                 utteranceRef.rate = speechSpeed; // 更新语速
                 if(useRandomVoice){
@@ -526,6 +591,7 @@
 
     // 播放/暂停按钮
     document.querySelector('#playPauseBtn').addEventListener('click', () => {
+        discardLoopTimer();   // 再点一次 Play:上一次的计时全部作废
         // 获取剪贴板文本
         navigator.clipboard.readText().then(text => {
             contentInput.value = text
@@ -542,6 +608,7 @@
 
     // 循环/暂停按钮
     document.querySelector('#loopPauseBtn').addEventListener('click', () => {
+        discardLoopTimer();   // 再点一次 Loop:上一次的计时全部作废,重新开始算
         navigator.clipboard.readText().then(text => {
             isLooping = !isLooping;
             stopSpeaking();
@@ -558,6 +625,8 @@
 
             document.querySelector('#loopPauseBtn').textContent = 'Looping';
             utteranceRef = speakText(toSpeakText(text), true, utteranceRef);
+            loopRunning = true;
+            startLoopTimer();   // 按设置的最长秒数计时,到点自动停
 
             // contentInput.value = text
             // words.push(text)
@@ -570,12 +639,15 @@
 
     // 停止按钮
     document.querySelector('#stopBtn').addEventListener('click', () => {
+        discardLoopTimer();   // 再点一次 Stop:上一次的计时全部作废
         stop()
     });
 
     function stop() {
         stopSpeaking();
+        clearLoopTimer();
         isLooping = false;
+        loopRunning = false;
         isPaused = false;
         document.querySelector('#loopPauseBtn').textContent = 'Loop';
 
