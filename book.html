@@ -14,6 +14,7 @@
         --cn: wheat;
         --accent: #00bfff;
         --bar: 52px;
+        --shelf-row: 42px;   /* 书单里一行的高度(书单固定显示 5 行) */
     }
 
     * { box-sizing: border-box; }
@@ -128,16 +129,17 @@
     .panel input[type="text"] { flex: 1; min-width: 160px; padding: 6px 8px; }
 
     /* ---------- 书架 ---------- */
-    /* 面板固定高度:上面新增区(固定),下面书单(占剩下的,自己滚)
-       这样书单永远有地方显示,不会被面板底边切掉
+    /* 面板高度跟着内容走:上面新增区 + 下面固定 5 行的书单
+       书单自己滚,书多了往下滑
        注意用 :not(.hidden) —— 否则这条的 id 优先级会盖掉 .panel.hidden,
        面板就永远关不掉了 */
     #pastePanel:not(.hidden) {
         display: flex;
         flex-direction: column;
-        height: 62vh;
-        max-height: 62vh;
-        overflow: hidden;
+        height: auto;
+        max-height: calc(100vh - var(--bar) - 12px);
+        max-height: calc(100dvh - var(--bar) - 12px);
+        overflow: auto;
     }
     #pastePanel > h3,
     #pastePanel > .row,
@@ -145,17 +147,28 @@
     #pastePanel textarea { min-height: 56px; height: 84px; }
     /* 播放模式那几个单选按钮:别占 .row > label 的固定宽度 */
     #pastePanel .row > label.check { min-width: 0; color: var(--fg); }
+    /* 书单:固定 5 行高,多出来的自己滚 */
     #shelfList {
-        flex: 1 1 0;
-        min-height: 44px;
+        flex: 0 0 auto;
+        height: calc(var(--shelf-row) * 5);
         overflow-y: auto;
         border-top: 1px solid var(--line);
     }
     .shelf-item {
         display: flex; align-items: center; gap: 8px;
+        height: var(--shelf-row);
         padding: 7px 0; border-bottom: 1px solid var(--line);
     }
     .shelf-item:last-child { border-bottom: none; }
+    /* 序号:从 1 开始,跟书名挨着 */
+    .shelf-item .idx {
+        flex: 0 0 auto;
+        min-width: 20px;
+        text-align: right;
+        font-size: 12px;
+        color: var(--dim);
+    }
+    .shelf-item.cur .idx { color: var(--accent); }
     .shelf-item .nm {
         flex: 1; min-width: 0; text-align: left;
         background: none; border: none; font: inherit; color: var(--fg);
@@ -317,7 +330,8 @@
             box-shadow: 0 -8px 30px rgba(0, 0, 0, .5);
         }
         .panel .row > label { min-width: 76px; }
-        #pastePanel { height: 82vh; max-height: 82vh; height: 82dvh; max-height: 82dvh; }
+        /* 手机上面板贴底,高度跟着内容走(书单固定 5 行) */
+        #pastePanel:not(.hidden) { max-height: 82dvh; }
     }
 </style>
 </head>
@@ -1055,9 +1069,14 @@ function renderShelf() {
         box.appendChild(d);
         return;
     }
-    shelf.forEach((b) => {
+    shelf.forEach((b, i) => {
         const row = document.createElement("div");
         row.className = "shelf-item" + (b.name === currentBookName ? " cur" : "");
+
+        // 序号:从 1 开始
+        const idx = document.createElement("span");
+        idx.className = "idx";
+        idx.textContent = String(i + 1);
 
         const nm = document.createElement("button");
         nm.className = "nm";
@@ -1088,6 +1107,7 @@ function renderShelf() {
             }
         });
 
+        row.appendChild(idx);
         row.appendChild(nm);
         row.appendChild(cnt);
         row.appendChild(when);
