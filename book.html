@@ -143,6 +143,8 @@
     #pastePanel > .row,
     #pastePanel > .sep { flex: 0 0 auto; }
     #pastePanel textarea { min-height: 56px; height: 84px; }
+    /* 播放模式那几个单选按钮:别占 .row > label 的固定宽度 */
+    #pastePanel .row > label.check { min-width: 0; color: var(--fg); }
     #shelfList {
         flex: 1 1 0;
         min-height: 44px;
@@ -308,8 +310,10 @@
             border-bottom: none;
             border-top: 1px solid var(--line);
             border-radius: 14px 14px 0 0;
+            /* 底部浮动条是 fixed 的,盖在面板上面(z-index 高) ——
+               面板底部要给它留出高度,不然书单最后一条被挡住 */
             padding-bottom: 16px;
-            padding-bottom: calc(16px + env(safe-area-inset-bottom));
+            padding-bottom: calc(var(--bar) + 16px + env(safe-area-inset-bottom));
             box-shadow: 0 -8px 30px rgba(0, 0, 0, .5);
         }
         .panel .row > label { min-width: 76px; }
@@ -364,6 +368,13 @@
         <span class="hintline" id="pasteHint">打开这个面板时会自动读取剪贴板</span>
     </div>
     <div class="sep"></div>
+    <div class="row">
+        <label>播放</label>
+        <label class="check"><input type="radio" name="bookMode" value="single"> 单个</label>
+        <label class="check"><input type="radio" name="bookMode" value="seq"> 连续</label>
+        <label class="check"><input type="radio" name="bookMode" value="random"> 随机</label>
+        <span class="hintline" id="bookModeHint" style="flex:1; min-width:180px"></span>
+    </div>
     <div class="row">
         <label>已保存</label>
         <span class="hintline" id="shelfHint" style="flex:1"></span>
@@ -452,6 +463,7 @@
         <label>缓存</label>
         <button id="btnClearCache">清空音频缓存</button>
         <button id="btnClearVoices">清空音色缓存</button>
+        <button id="btnStopBatch" disabled>停止生成</button>
         <span class="hintline" id="cacheInfo"></span>
     </div>
     <div class="row">
@@ -579,6 +591,10 @@ let idbReady = null;        // Promise,等 IndexedDB 打开完
 const cacheMeta = new Map(); // key -> {size, t}   盘上有哪些缓存、各占多大
 let cacheBytes = 0;
 const pinnedUrls = new Set();   // 正在准备播放的地址:先别让内存淘汰把它释放掉
+
+// 整本生成(换角色时把当前这本书用新角色合成一遍)
+let batchToken = 0;          // 任务代号:又换角色了就把上一次作废
+let batchState = null;       // {name, done, total, failed} 进度,给设置面板显示
 
 // 书架:单独一个库,跟音频缓存互不影响(清缓存不会删书)
 const LIB_NAME = "book-library";
@@ -739,22 +755,30 @@ async function cacheGet(key) {
 }
 
 // 存一份:内存留一份 URL,盘上留一份原始音频
-async function cachePut(key, blob, url, size) {
+// 清单(cacheMeta)是同步记的 —— 整本生成靠它判断"这条是不是已经有了",
+// 慢一拍就会把同一条再合一遍,白花钱
+function cachePut(key, blob, url, size) {
     cacheRemember(key, url, size);
-    if (idbReady) await idbReady;
-    if (!cacheOk) { updateCacheInfo(); return; }
-    try {
-        await cacheApi.put(ST_AUDIO, key, blob);
-        const old = cacheMeta.get(key);
-        if (old) cacheBytes -= old.size || 0;
-        cacheBytes += size || 0;
-        cacheMeta.set(key, { size: size || 0, t: Date.now() });
-        await cacheApi.put(ST_META, key, cacheMeta.get(key));
-    } catch (e) {
-        // 配额满了之类:播放不受影响,只是这条没存下来
-        showStatus("浏览器存储空间不足,这条音频没能存进缓存");
-    }
+    const old = cacheMeta.get(key);
+    if (old) cacheBytes -= old.size || 0;
+    cacheBytes += size || 0;
+    cacheMeta.set(key, { size: size || 0, t: Date.now() });
     updateCacheInfo();
+    return (async () => {
+        if (idbReady) await idbReady;
+        if (!cacheOk) return;
+        try {
+            await cacheApi.put(ST_AUDIO, key, blob);
+            await cacheApi.put(ST_META, key, cacheMeta.get(key));
+        } catch (e) {
+            // 配额满了之类:播放不受影响,只是这条没存下来
+            const m = cacheMeta.get(key);
+            if (m) cacheBytes -= m.size || 0;
+            cacheMeta.delete(key);
+            showStatus("浏览器存储空间不足,这条音频没能存进缓存");
+            updateCacheInfo();
+        }
+    })();
 }
 
 const settings = Object.assign({
@@ -773,12 +797,16 @@ const settings = Object.assign({
     continuous: false,
     gap: 0,
     voice: "",
-    style: ""
+    style: "",
+    voiceStyles: {},      // {角色名: 风格} 每个角色记住自己用过的风格
+    bookMode: "single"    // 书架播放模式:single 单个 / seq 连续 / random 随机
 }, loadSettings());
 
 function loadSettings() {
     try {
-        return JSON.parse(localStorage.getItem(LS_SETTINGS) || "{}") || {};
+        const s = JSON.parse(localStorage.getItem(LS_SETTINGS) || "{}") || {};
+        delete s.voiceParams;   // 老版本留下的(语速/音量曾经按角色存),现在不用了
+        return s;
     } catch (e) {
         return {};
     }
@@ -895,6 +923,8 @@ function setEntries(list, startIndex) {
     scrollToSlide(index, false);
     updateCounter();
     prefetchAhead();      // 提前把后面几条合好,第一次滑动就是秒响
+    // 用当前角色把这本整本合好:以后换角色才有"另一份"可以秒开
+    generateBookForCurrentVoice();
 }
 
 function saveEntries() {
@@ -986,7 +1016,8 @@ async function deleteBook(name) {
 }
 
 // 打开书架里的某一本:切过去、接着上次的地方念
-async function selectBook(name) {
+// opts.keepPanel = 自动换书时用,别把书架面板收起来
+async function selectBook(name, opts) {
     await libReady;
     const rec = await libApi.get(ST_BOOKS, name);
     if (!rec || !Array.isArray(rec.entries) || !rec.entries.length) {
@@ -997,7 +1028,7 @@ async function selectBook(name) {
     // 先把"当前是这本"记上,setEntries 存进度时才会记到这本书名下
     setCurrentBook(name);
     setEntries(rec.entries, pos >= 0 && pos < rec.entries.length ? pos : 0);
-    pastePanel.classList.add("hidden");
+    if (!opts || !opts.keepPanel) pastePanel.classList.add("hidden");
     showStatus(`《${name}》共 ${rec.entries.length} 条`, true);
     play();
 }
@@ -1072,6 +1103,41 @@ function fmtTime(t) {
     const p = (n) => String(n).padStart(2, "0");
     return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+// ---------------- 书架播放模式 ----------------
+// single = 只循环当前这一本
+// seq    = 这本读完接着读下一本
+// random = 这本读完随机换一本(不会换回自己)
+const BOOK_MODE_NAMES = { single: "单个", seq: "连续", random: "随机" };
+
+function applyBookModeUi() {
+    const mode = settings.bookMode || "single";
+    document.querySelectorAll('input[name="bookMode"]').forEach((r) => {
+        r.checked = (r.value === mode);
+    });
+    const hint = $("bookModeHint");
+    if (!hint) return;
+    hint.textContent = mode === "seq" ? "读完这本接着读下一本"
+        : mode === "random" ? "读完这本随机换一本"
+        : "只循环当前这一本";
+}
+
+document.querySelectorAll('input[name="bookMode"]').forEach((r) => {
+    r.addEventListener("change", () => {
+        if (!r.checked) return;
+        settings.bookMode = r.value;
+        // 要读到整本末尾才会换书,得让句子一句句往下读
+        let turnedOn = false;
+        if (!settings.continuous) {
+            settings.continuous = true;
+            applyContinuousUi();
+            turnedOn = true;
+        }
+        saveSettings();
+        applyBookModeUi();
+        showStatus(`播放模式:${BOOK_MODE_NAMES[r.value]}${turnedOn ? "(已打开连续播放)" : ""}`);
+    });
+});
 
 // ---------------------------------------------------------------- 幻灯片
 
@@ -1318,7 +1384,7 @@ const inflight = new Map();   // 正在合的 key -> Promise,避免重复请求(
 function synthesize(key, text, voiceName, style, rate, volume) {
     if (inflight.has(key)) return inflight.get(key);
     const p = fetchAudio(text, voiceName, style, rate, volume).then((a) => {
-        cachePut(key, a.blob, a.url, a.size);
+        cachePut(key, a.blob, a.url, a.size);   // 存盘是异步的,不挡着播放
         return a;
     }).finally(() => { inflight.delete(key); });
     inflight.set(key, p);
@@ -1361,6 +1427,89 @@ function prefetchCurrent() {
     if (!wantPrefetch()) return;
     if (!entries.length || !settings.region) return;
     prefetchOne(index, currentParams());
+}
+
+// 换角色后,把当前这本书用新角色从头到尾合成一遍(后台慢慢来,不打断播放)
+// 缓存键里带角色名,所以旧角色的缓存原封不动留在盘上 ——
+// 以后切回角色 A,直接命中 A 那份,不用重新合成。
+const BATCH_CONCURRENCY = 4;   // 整本生成时同时合几条(太多 Azure 会限流)
+
+async function generateBookForCurrentVoice() {
+    if (settings.sysVoice) return;      // 系统音色模式:一条音频都不生成
+    if (!entries.length) return;
+    // 音色列表还没加载出来的话,currentVoice() 会拿错角色 —— 先等它
+    if (!voicesLoaded) await loadVoices();
+    // 区域还没定下来就合不了(跟 play() 一样的道理)
+    if (!settings.region) {
+        await loadVoices();
+        if (!settings.region) return;
+    }
+    if (idbReady) await idbReady;       // 等清单读出来,才知道哪条已经有缓存
+
+    const p = currentParams();
+    const myToken = ++batchToken;       // 作废上一次没跑完的任务
+    const bookEntries = entries;        // 记下这本,中途换了书就停
+    const total = bookEntries.length;
+    const st = { name: p.voice.Name, done: 0, total, failed: 0 };
+    batchState = st;
+    const vname = p.voice.DisplayName || p.voice.Name;
+    updateCacheInfo();
+    // 报一下大概要花多少字符(Azure 按字符计费)
+    const chars = bookEntries.reduce((n, it) => n + String(it.en || "").length, 0);
+    showStatus(`正在用「${vname}」生成整本缓存 0/${total}(约 ${chars} 字符)`);
+
+    // 先挑出真正要合的条目(已经有缓存的跳过)
+    const todo = [];
+    for (let i = 0; i < total; i++) {
+        const key = paramsPrefix(p) + bookEntries[i].en;
+        if (!key) continue;
+        if (audioCache.has(key) || cacheMeta.has(key)) continue;
+        todo.push({ key, en: bookEntries[i].en });
+    }
+
+    // 几个工人同时合,不然一本书顺序合要等很久
+    let cursor = 0;
+    async function worker() {
+        while (true) {
+            if (myToken !== batchToken) return;      // 又换角色/又点了停止
+            if (entries !== bookEntries) return;     // 中途换书了,别接着合
+            const n = cursor++;
+            if (n >= todo.length) return;
+            const job = todo[n];
+            try {
+                // 同一本书里英文重复的,前面那条可能已经合好了 —— 别再合一次
+                if (!audioCache.has(job.key) && !cacheMeta.has(job.key)) {
+                    await synthesize(job.key, job.en, p.voice.Name, p.style, p.rate, p.volume);
+                }
+            } catch (e) {
+                st.failed++;
+            }
+            st.done++;
+            if (batchState === st) {
+                updateCacheInfo();
+                if (st.done % 5 === 0 || st.done === total) {
+                    showStatus(`正在用「${vname}」生成整本缓存 ${st.done}/${total}`);
+                }
+            }
+        }
+    }
+    const workers = Math.min(BATCH_CONCURRENCY, Math.max(1, todo.length));
+    await Promise.all(Array.from({ length: workers }, worker));
+
+    if (myToken !== batchToken) return;
+    const failed = st.failed;
+    batchState = null;
+    updateCacheInfo();
+    showStatus(`《${currentBookName || "当前内容"}」的「${vname}」缓存已生成完毕${failed ? `(${failed} 条失败)` : ""}`, true);
+}
+
+// 停止整本生成(只停后台任务,不影响正在播放的音频)
+function stopBatch() {
+    if (!batchState) return;
+    batchToken++;
+    batchState = null;
+    updateCacheInfo();
+    showStatus("已停止生成缓存");
 }
 
 // 自动朗读延后一点,快速滑动时不会每经过一条就读一句
@@ -1635,12 +1784,33 @@ function fillStyleSelect(sel, styles, prev) {
     if (prev && styles.includes(prev)) sel.value = prev;
 }
 
-function renderStyleOptions() {
+function renderStyleOptions(prevOverride) {
     const v = currentVoice();
     const styles = (v && v.StyleList) || [];
-    const prev = styleSelect.value || settings.style || "";
+    // 每个角色记住自己用过的风格:切回旧角色时风格要跟着复原,
+    // 否则缓存键对不上,旧角色的缓存就白存了
+    const mine = styleFor(v && v.Name);
+    const prev = prevOverride !== undefined
+        ? prevOverride
+        : (mine !== undefined ? mine : (settings.style || ""));
     fillStyleSelect(styleSelect, styles, prev);
     fillStyleSelect(styleSelectM, styles, styleSelect.value);
+}
+
+// 记住"这个角色上次用的是哪种风格"
+// 缓存键 = 角色|风格|语速|音量|英文原文。语速/音量是全局的,跟着滑杆走;
+// 只有风格跟角色走 —— 各角色的风格列表不一样(A 有 cheerful、B 没有),
+// 切回旧角色时把风格复原,才命中得了旧缓存。
+function rememberStyleFor(name) {
+    const n = name || (currentVoice() || {}).Name;
+    if (!n) return;
+    if (!settings.voiceStyles) settings.voiceStyles = {};
+    settings.voiceStyles[n] = styleSelect.value || "";
+}
+
+// 取回某个角色上次的风格;没有返回 undefined(用该角色自己的默认风格)
+function styleFor(name) {
+    return (settings.voiceStyles && settings.voiceStyles[name]);
 }
 
 async function fetchAudio(text, voiceName, style, rate, volume) {
@@ -1702,11 +1872,20 @@ function updateCacheInfo() {
     const kb = cacheBytes / 1024;
     const size = kb > 1024 ? (kb / 1024).toFixed(1) + " MB" : Math.round(kb) + " KB";
     const el = $("cacheInfo");
-    if (el) el.textContent = cacheMeta.size ? `已缓存 ${cacheMeta.size} 条 / ${size}` : "";
+    let txt = cacheMeta.size ? `已缓存 ${cacheMeta.size} 条 / ${size}` : "";
+    if (batchState) {
+        txt = `正在生成 ${batchState.done}/${batchState.total} 条 · ${txt}`;
+        const btn = $("btnStopBatch");
+        if (btn) btn.disabled = false;
+    } else {
+        const btn = $("btnStopBatch");
+        if (btn) btn.disabled = true;
+    }
+    if (el) el.textContent = txt;
     const note = $("cacheNote");
     if (!note) return;
     if (cacheOk) {
-        note.textContent = "音频缓存存在浏览器的 IndexedDB 里,关页面、重启浏览器都还在,一直保留到你手动清除为止。";
+        note.textContent = "音频缓存存在浏览器的 IndexedDB 里,关页面、重启浏览器都还在,一直保留到你手动清除为止。换角色时会为当前这本书生成新角色的缓存,旧角色的缓存会留着,切回去直接用。";
     } else {
         note.textContent = "这个环境用不了 IndexedDB(浏览器限制),音频缓存只在本次打开期间有效。";
     }
@@ -1808,9 +1987,47 @@ function scheduleNext() {
     nextTimer = setTimeout(() => {
         nextTimer = null;
         if (!entries.length) return;
+        // 已经是最后一句 = 这本读完了,按播放模式决定接着读哪本
+        if (index >= entries.length - 1) { onBookFinished(); return; }
         move(1);
         if (!settings.autoPlay) play(index);   // 自动朗读开着的话,setIndex 里已经安排过了
     }, gap * 1000);
+}
+
+// 一本读完之后的动作:单个=从头再来,连续=接下一本,随机=换一本
+async function onBookFinished() {
+    const mode = settings.bookMode || "single";
+    const next = nextBookName(currentBookName, mode);
+    if (!next || next === currentBookName) { loopCurrentBook(); return; }
+    try {
+        await selectBook(next, { keepPanel: true });
+    } catch (e) {
+        showStatus(`换书失败: ${e.message}`);
+    }
+}
+
+// 下一本该读哪本
+function nextBookName(cur, mode) {
+    const names = shelf.map((b) => b.name);
+    if (!names.length) return "";
+    if (mode === "single") return cur;
+    if (mode === "seq") {
+        const i = names.indexOf(cur);
+        if (i < 0) return names[0];
+        return names[(i + 1) % names.length];       // 读完最后一本就接第一本
+    }
+    const others = names.filter((n) => n !== cur);  // 随机:不能换回自己
+    if (!others.length) return cur;
+    return others[Math.floor(Math.random() * others.length)];
+}
+
+// 循环当前这本:回到第一句接着读
+function loopCurrentBook() {
+    if (!entries.length) return;
+    lockUntil = Date.now() + 700;
+    setIndex(0);
+    scrollToSlide(0, true);
+    if (!settings.autoPlay) play(0);
 }
 
 async function play(which) {
@@ -2155,6 +2372,16 @@ fileInput.addEventListener("change", () => {
 
 function openFile() { fileInput.click(); }
 
+// 手机上打开书架时不要自动聚焦输入框 —— 一聚焦软键盘就弹出来,
+// 把书单挤掉一大半,还得手动收键盘。触屏设备让用户自己点输入框。
+function isTouchDevice() {
+    if (!window.matchMedia) return false;
+    // 主指针是触摸(手机/平板):会弹软键盘
+    if (window.matchMedia("(pointer: coarse)").matches) return true;
+    // 老浏览器不认 pointer 媒体查询时,用触摸点数量兜底
+    return !window.matchMedia("(pointer: fine)").matches && (navigator.maxTouchPoints || 0) > 0;
+}
+
 function togglePaste() {
     const willOpen = pastePanel.classList.contains("hidden");
     pastePanel.classList.toggle("hidden");
@@ -2164,7 +2391,13 @@ function togglePaste() {
     // 列表自己会滚,打开时回到最上面(最新存的那本在最前)
     const box = $("shelfList");
     if (box) box.scrollTop = 0;
-    $("bookName").focus();
+    // 桌面端图个方便直接打字;手机端不聚焦,免得弹出软键盘
+    if (!isTouchDevice()) {
+        $("bookName").focus();
+    } else if (document.activeElement && document.activeElement.blur) {
+        // 之前停在别的输入框上(比如跳页那个),把焦点收掉,不然键盘还在
+        document.activeElement.blur();
+    }
     // 打开书架时自动从剪贴板取内容(框里已经有内容就不覆盖了)
     if (!$("pasteText").value.trim()) readClipboard();
 }
@@ -2262,42 +2495,56 @@ $("pageDialog").addEventListener("click", (e) => {
     if (e.target === $("pageDialog")) closePageDialog();   // 点外面关闭
 });
 
-voiceSelect.addEventListener("change", () => {
-    voiceSelectM.value = voiceSelect.value;
-    settings.voice = voiceSelect.value;
-    renderStyleOptions();
+// 换角色:先把旧角色的风格记下来(切回去时要复原,不然缓存键对不上),
+// 再把新角色上次用的风格套上,最后给当前这本书生成新角色的整本缓存
+function onVoiceChanged() {
+    const oldVoice = settings.voice;
+    const newVoice = voiceSelect.value;
+    // 旧角色记住它的风格(此刻下拉框已经是新角色了,
+    // 所以要显式传旧角色的名字,不能靠 currentVoice() 去猜)
+    if (oldVoice && oldVoice !== newVoice) rememberStyleFor(oldVoice);
+    settings.voice = newVoice;
+    voiceSelectM.value = newVoice;
+    // 新角色用它上次用的风格;没有就用它自己的默认风格。
+    // 语速/音量是全局的,跟着滑杆走,不跟角色绑定。
+    const saved = styleFor(newVoice);
+    renderStyleOptions(saved !== undefined ? saved : "");
     settings.style = styleSelect.value;
+    rememberStyleFor(newVoice);
     saveSettings();
     prefetchCurrent();
     prefetchAhead();
-});
+    generateBookForCurrentVoice();   // 新角色:把当前这本书整本合一遍(旧角色的缓存留着)
+}
+
+voiceSelect.addEventListener("change", onVoiceChanged);
 voiceSelectM.addEventListener("change", () => {
     voiceSelect.value = voiceSelectM.value;
-    settings.voice = voiceSelect.value;
-    renderStyleOptions();
-    settings.style = styleSelect.value;
-    saveSettings();
-    prefetchCurrent();
-    prefetchAhead();
+    onVoiceChanged();
 });
 styleSelect.addEventListener("change", () => {
     styleSelectM.value = styleSelect.value;
     settings.style = styleSelect.value;
+    rememberStyleFor();   // 不传名字 = 记到当前真正在用的角色头上
     saveSettings();
     prefetchCurrent();
     prefetchAhead();
+    generateBookForCurrentVoice();   // 风格也算在缓存键里,换了同样要整本重生成
 });
 styleSelectM.addEventListener("change", () => {
     styleSelect.value = styleSelectM.value;
     settings.style = styleSelect.value;
+    rememberStyleFor();   // 不传名字 = 记到当前真正在用的角色头上
     saveSettings();
     prefetchCurrent();
     prefetchAhead();
+    generateBookForCurrentVoice();
 });
 
 // 清空音频缓存:内存里的 URL 全部释放,IndexedDB 里的音频全部删掉
 // 正在播的那条先留着(免得打断),它等停了自然会释放
 async function clearAudioCache() {
+    stopBatch();          // 先把正在跑的任务停下,免得清完它又写回来
     const keep = audioUrl;
     audioCache.forEach((v) => {
         if (v.url !== keep) URL.revokeObjectURL(v.url);
@@ -2315,6 +2562,8 @@ $("btnClearCache").addEventListener("click", async () => {
     await clearAudioCache();
     showStatus("音频缓存已清空", true);
 });
+
+$("btnStopBatch").addEventListener("click", () => { stopBatch(); });
 
 // 清空音色列表缓存:存的那份删掉,马上重新拉一份回来
 $("btnClearVoices").addEventListener("click", async () => {
@@ -2340,6 +2589,8 @@ function bindRange(id, outId, key) {
         saveSettings();
     });
     // 松手才作废旧缓存(拖动过程中不停音、也不反复请求)
+    // 语速/音量变了不整本重生成:旧语速的缓存还留在盘上,
+    // 把语速调回去照样秒响。滑杆调得频繁,每松一次手就合一遍太费额度。
     el.addEventListener("change", function () {
         prefetchCurrent();
         prefetchAhead();
@@ -2549,6 +2800,7 @@ function applySettingsToUi() {
         $("regionList").appendChild(opt);
     });
     applySysVoiceUi();
+    applyBookModeUi();
 }
 
 restoreEntries();
