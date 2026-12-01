@@ -675,8 +675,23 @@ ${text}
         }
     });
 
-    window.speechSynthesis.onvoiceschanged = () => {
+    // 语音列表:Chrome 的 voiceschanged 只在"语音列表发生变化"时触发。
+    // options.html 一般是 reader.html 里的 iframe,等它加载进来时浏览器早就把语音加载好了,
+    // 事件不会再发一次 -> 下拉框永远停在 Loading。
+    // 所以:既注册事件,也在此刻直接取一次,取不到就重试几次。
+    let voiceRetryCount = 0;
+    function populateVoices() {
+        if (!window.speechSynthesis) return;
         const voices = window.speechSynthesis.getVoices();
+        if (!voices || voices.length === 0) {
+            // 语音还没加载出来,过一会儿再试
+            if (voiceRetryCount++ < 50) {
+                setTimeout(populateVoices, 200);
+            } else {
+                select.innerHTML = '<option value="">No voice found</option>';
+            }
+            return;
+        }
 
         // Clear any existing options (like the "Loading..." one)
         select.innerHTML = '';
@@ -694,11 +709,19 @@ ${text}
             }
         });
 
+        // 之前存的发音人已经不在列表里了(换了系统/语音包),退回列表第一个
+        if (!selectVoice) {
+            selectVoice = voices[0];
+        }
+
         // Set the default selected option in the dropdown if the default voice was found
         if (selectVoice) {
             select.value = selectVoice.name;
         }
-    };
+    }
+
+    window.speechSynthesis.onvoiceschanged = populateVoices;
+    populateVoices();
 
     function speak(text, event) {
         window.speechSynthesis.cancel();

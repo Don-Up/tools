@@ -69,6 +69,30 @@
             justify-content: center;
             overflow: auto;
             padding: 20px;
+            position: relative;
+        }
+
+        /* 高亮的块旁边显示它的实际文本 */
+        .tip {
+            position: absolute;
+            z-index: 10;
+            display: none;
+            max-width: 340px;
+            padding: 8px 10px;
+            background: rgba(24, 24, 24, 0.96);
+            border: 1px solid #ffeb3b;
+            border-radius: 6px;
+            color: #ffeb3b;
+            font-size: 13px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+            pointer-events: none;
+        }
+
+        .tip.show {
+            display: block;
         }
 
         .diagram > svg {
@@ -132,6 +156,12 @@
             color: #777;
         }
 
+        .right h2 .hint-tip {
+            margin-left: auto;
+            font-size: 11px;
+            color: #5f5f5f;
+        }
+
         .map-list {
             flex: 1 1 auto;
             overflow-y: auto;
@@ -152,6 +182,45 @@
 
         .map-item:hover {
             background: #2c2c2c;
+        }
+
+        /* 默认只显示字母,文字藏起来,点一下才展开 */
+        .map-item.collapsed .map-text {
+            display: none;
+        }
+
+        .map-item.collapsed {
+            align-items: center;
+            background: #242424;
+        }
+
+        .map-item.collapsed .map-key {
+            opacity: 0.75;
+        }
+
+        .map-item.expanded {
+            background: #2f2f2f;
+            box-shadow: inset 0 0 0 1px #00BFFF;
+        }
+
+        /* 点中的那个块,在图里高亮 */
+        #diagram .hl > rect,
+        #diagram .hl > polygon,
+        #diagram .hl > circle,
+        #diagram .hl > ellipse,
+        #diagram .hl > path {
+            stroke: #ffeb3b !important;
+            stroke-width: 3px !important;
+        }
+
+        #diagram .hl text {
+            fill: #ffeb3b !important;
+            font-weight: bold;
+        }
+
+        #diagram .hl .nodeLabel,
+        #diagram .hl .edgeLabel {
+            fill: #ffeb3b !important;
         }
 
         .map-key {
@@ -232,7 +301,7 @@
     </section>
 
     <aside class="right">
-        <h2>文本映射 <span id="count"></span></h2>
+        <h2>文本映射 <span id="count"></span><span class="hint-tip">点击字母展开 · ← → 切换</span></h2>
         <div class="map-list" id="mapList"></div>
     </aside>
 </div>
@@ -253,7 +322,21 @@
     let mappedCode = '';     // 把块文本换成字母后的代码
     let labelMap = new Map(); // 字母 -> 原始块文本
     let showOriginal = false; // true = 显示原文,false = 显示字母版
+    let selectedKey = null;    // 右边当前展开/高亮的字母
+    let hlTarget = null;       // 当前高亮的那个 SVG 元素
     let renderCounter = 0;
+
+    // 显示实际文本的气泡(每次重画图都要重新挂回去)
+    const tip = document.createElement('div');
+    tip.className = 'tip';
+
+    function mountTip() {
+        diagram.appendChild(tip);
+    }
+
+    diagram.addEventListener('scroll', () => {
+        if (hlTarget) showTip(hlTarget, selectedKey);
+    });
 
     if (window.mermaid) {
         window.mermaid.initialize({
@@ -383,8 +466,9 @@
         diagram.innerHTML = '';
         const hint = document.createElement('div');
         hint.className = 'hint';
-        hint.innerHTML = '按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴 mermaid 流程图代码<br>按 <kbd>S</kbd> 切换原文 / 字母版';
+        hint.innerHTML = '按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴 mermaid 流程图代码<br>按 <kbd>S</kbd> 切换原文 / 字母版<br>按 <kbd>←</kbd> <kbd>→</kbd> 切换上一个 / 下一个块';
         diagram.appendChild(hint);
+        mountTip();
     }
 
     function showError(msg) {
@@ -393,6 +477,7 @@
         err.className = 'error';
         err.textContent = msg;
         diagram.appendChild(err);
+        mountTip();
     }
 
     function renderMap() {
@@ -407,12 +492,13 @@
         }
         for (const [key, text] of labelMap) {
             const item = document.createElement('div');
-            item.className = 'map-item';
+            item.className = 'map-item' + (key === selectedKey ? ' expanded' : ' collapsed');
+            item.dataset.key = key;
 
             const k = document.createElement('div');
             k.className = 'map-key';
             k.textContent = key;
-            k.title = key;
+            k.title = '点击显示原文并高亮对应的块';
 
             const t = document.createElement('div');
             t.className = 'map-text';
@@ -423,6 +509,109 @@
             item.appendChild(t);
             mapList.appendChild(item);
         }
+    }
+
+    // 选中某个字母:右栏展开文字 + 图里高亮(同时只选中一个)
+    function selectKey(key) {
+        selectedKey = key;
+        mapList.querySelectorAll('.map-item').forEach(el => {
+            const on = el.dataset.key === key;
+            el.classList.toggle('expanded', on);
+            el.classList.toggle('collapsed', !on);
+        });
+        highlightInDiagram(key);
+
+        // 右栏滚到选中项
+        const item = Array.from(mapList.querySelectorAll('.map-item'))
+            .find(el => el.dataset.key === key);
+        if (item && typeof item.scrollIntoView === 'function') {
+            item.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    // 点右边的字母:展开文字 + 在图里高亮对应的块(再点一次取消)
+    function toggleMapItem(item) {
+        const key = item.dataset.key;
+        if (item.classList.contains('expanded')) {
+            selectedKey = null;
+            mapList.querySelectorAll('.map-item').forEach(el => {
+                el.classList.remove('expanded');
+                el.classList.add('collapsed');
+            });
+            highlightInDiagram(null);
+            return;
+        }
+        selectKey(key);
+    }
+
+    // 方向键:上一个 / 下一个块
+    function moveSelection(delta) {
+        const keys = Array.from(labelMap.keys());
+        if (!keys.length) return;
+        let idx = keys.indexOf(selectedKey);
+        if (idx < 0) {
+            idx = delta > 0 ? 0 : keys.length - 1;
+        } else {
+            idx = (idx + delta + keys.length) % keys.length;
+        }
+        selectKey(keys[idx]);
+    }
+
+    mapList.addEventListener('click', (e) => {
+        const item = e.target.closest('.map-item');
+        if (!item) return;
+        toggleMapItem(item);
+    });
+
+    // 在 mermaid 生成的 SVG 里找到对应的节点并高亮
+    function highlightInDiagram(key) {
+        const svg = diagram.querySelector('svg');
+        hlTarget = null;
+        if (!svg) { hideTip(); return; }
+        svg.querySelectorAll('.hl').forEach(el => el.classList.remove('hl'));
+        if (!key) { hideTip(); return; }
+
+        // mermaid 给节点生成的 id 形如 flowchart-A-0,按 id 里的片段匹配字母
+        const cands = Array.from(svg.querySelectorAll('g.node, g.edgeLabel, .node, .edgeLabel'));
+        let target = cands.find(el => String(el.id || '').split('-').includes(key));
+        if (!target) {
+            // 兜底:边标签这类没有对应节点 id 的,按文字内容找
+            target = cands.find(el => (el.textContent || '').trim() === key);
+        }
+        if (!target) { hideTip(); return; }
+        target.classList.add('hl');
+        hlTarget = target;
+        if (typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+        requestAnimationFrame(() => showTip(target, key));
+    }
+
+    // 在高亮的块旁边挂一个气泡,写它的实际文本
+    function showTip(target, key) {
+        if (!target || !key || !labelMap.has(key)) { hideTip(); return; }
+        tip.textContent = String(labelMap.get(key)).replace(/<br\s*\/?>/gi, '\n');
+        tip.classList.add('show');
+
+        const host = diagram.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        const tw = tip.offsetWidth;
+        const th = tip.offsetHeight;
+
+        let left = box.left - host.left + diagram.scrollLeft + (box.width / 2) - (tw / 2);
+        let top = box.top - host.top + diagram.scrollTop - th - 10;
+        if (top < 0) top = box.bottom - host.top + diagram.scrollTop + 10;
+
+        const maxLeft = diagram.scrollLeft + diagram.clientWidth - tw - 4;
+        const maxTop = diagram.scrollTop + diagram.clientHeight - th - 4;
+        left = Math.max(4, Math.min(left, maxLeft));
+        top = Math.max(4, Math.min(top, maxTop));
+        tip.style.left = left + 'px';
+        tip.style.top = top + 'px';
+    }
+
+    function hideTip() {
+        tip.classList.remove('show');
     }
 
     // 粘贴的代码可能没有流程图头部,补一个
@@ -442,6 +631,8 @@
             const result = await window.mermaid.render(id, code);
             const svg = typeof result === 'string' ? result : result.svg;
             diagram.innerHTML = svg;
+            mountTip();
+            highlightInDiagram(selectedKey);   // 重新画完把高亮补上
         } catch (err) {
             const message = (err && (err.message || err.str || err.toString())) || '未知错误';
             showError('mermaid 语法错误:\n\n' + message);
@@ -467,6 +658,7 @@
         mappedCode = result.code;
         labelMap = result.map;
         showOriginal = false; // 每次粘贴都先显示字母版
+        selectedKey = null;   // 换图了,之前的高亮作废
         refresh();
     }
 
@@ -500,16 +692,31 @@
         return '';
     }
 
-    // S 键切换:原文 <-> 字母版
+    // 快捷键:S 切换原文/字母版,方向键切换上一个/下一个块
     document.addEventListener('keydown', (e) => {
         if (e.ctrlKey || e.altKey || e.metaKey) return;
         const tag = (e.target && e.target.tagName) || '';
         if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
-        if (String(e.key).toLowerCase() !== 's') return;
         if (!originalCode) return;
-        e.preventDefault();
-        showOriginal = !showOriginal;
-        refresh();
+
+        const key = String(e.key).toLowerCase();
+        if (key === 's') {
+            e.preventDefault();
+            showOriginal = !showOriginal;
+            refresh();
+            return;
+        }
+
+        // 方向键:上下左右都能切换,上下=前后,左右=前后
+        if (key === 'arrowright' || key === 'arrowdown') {
+            e.preventDefault();
+            moveSelection(1);
+            return;
+        }
+        if (key === 'arrowleft' || key === 'arrowup') {
+            e.preventDefault();
+            moveSelection(-1);
+        }
     });
 
     // 粘贴的内容不是 mermaid 也会给提示,而不是静默失败
