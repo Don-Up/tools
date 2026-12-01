@@ -228,6 +228,10 @@
             <input type="checkbox" id="explain-toggle">
             <span>explain</span>
         </label>
+        <label for="tf-toggle" style="margin-left: 16px; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+            <input type="checkbox" id="tf-toggle">
+            <span>TF</span>
+        </label>
     </div>
 </div>
 <div id="content"></div>
@@ -536,14 +540,20 @@ ${text}
         return t.startsWith('[') || t.startsWith('{');
     }
 
+    // 最后一次渲染的内容:TF 模式开关变了要按新顺序重排,拿它重新渲染一遍
+    let lastContentHtml = '';
+
     // 把一段 .options html 渲染到页面上
-    function renderOptionsContent(html) {
+    function renderOptionsContent(html, keepScroll) {
+        lastContentHtml = html;
         const container = document.getElementById('content');
         container.innerHTML = '';
         container.innerHTML = html.replaceAll("**", "").replaceAll("<{", "《").replaceAll("}>", "》").trim();
         initializeQuestions();
         Prism.highlightAll();
-        window.scrollTo({top: 0, behavior: 'smooth'});
+        if (!keepScroll) {
+            window.scrollTo({top: 0, behavior: 'smooth'});
+        }
     }
 
     // JSON 文本 -> 题目(可以带 "---" + 代码片段)
@@ -649,6 +659,16 @@ ${text}
     let currentRate = parseFloat(localStorage.getItem('speechRate')) || 1.0; // Load saved rate or default to 1.0
     // explain 开关:打开后,选中正确答案时把解析接在答案后面一起念(中间加句号)
     let explainRead = localStorage.getItem('optionsExplainRead') === 'true';
+    // TF 开关:打开后进入判断题模式,选项不乱序(固定 T 在前、F 在后),点选项时不念选项文本
+    let tfMode = localStorage.getItem('optionsTfMode') === 'true';
+
+    // 判断题选项的识别:英文 True/False,中文 对/错/正确/错误,符号 √/×
+    const TF_TRUE_RE = /^(t|true|对|正确|是|√|✔)$/i;
+    const TF_FALSE_RE = /^(f|false|错|错误|否|×|✗|✘)$/i;
+    function isTfLabel(text, re) {
+        const t = String(text == null ? '' : text).trim().replace(/[.。!！?？,，:：;；]+$/, '');
+        return re.test(t);
+    }
 
     document.addEventListener('DOMContentLoaded', () => {
         const rateSlider = document.getElementById('rate-slider');
@@ -671,6 +691,19 @@ ${text}
             explainToggle.addEventListener('change', () => {
                 explainRead = explainToggle.checked;
                 localStorage.setItem('optionsExplainRead', String(explainRead));
+            });
+        }
+
+        const tfToggle = document.getElementById('tf-toggle');
+        if (tfToggle) {
+            tfToggle.checked = tfMode;
+            tfToggle.addEventListener('change', () => {
+                tfMode = tfToggle.checked;
+                localStorage.setItem('optionsTfMode', String(tfMode));
+                // 选项顺序要变,重新渲染一遍当前内容
+                if (lastContentHtml) {
+                    renderOptionsContent(lastContentHtml, true);
+                }
             });
         }
     });
@@ -793,7 +826,17 @@ ${text}
             });
 
             const shouldShuffle = container.dataset.shuffle !== 'false';
-            if (shouldShuffle) {
+            if (tfMode) {
+                // 判断题模式:不乱序,T 固定排第一、F 排第二
+                const tIdx = optionElements.findIndex(o => isTfLabel(o.textContent, TF_TRUE_RE));
+                const fIdx = optionElements.findIndex(o => isTfLabel(o.textContent, TF_FALSE_RE));
+                if (tIdx !== -1 && fIdx !== -1) {
+                    const tOpt = optionElements[tIdx];
+                    const fOpt = optionElements[fIdx];
+                    optionElements = [tOpt, fOpt, ...optionElements.filter(o => o !== tOpt && o !== fOpt)];
+                }
+                optionElements.forEach(opt => container.appendChild(opt));
+            } else if (shouldShuffle) {
                 for (let i = optionElements.length - 1; i > 0; i--) {
                     const j = Math.floor(Math.random() * (i + 1));
                     [optionElements[i], optionElements[j]] = [optionElements[j], optionElements[i]];
@@ -923,12 +966,19 @@ ${text}
                     if (isCorrect) {
                         opt.style.backgroundColor = '#1b5e20';
                         opt.style.color = '#a5d6a7';
-                        // 念的时候不要序号;explain 打开时,解析接在答案后面(中间加句号)
-                        let spoken = optionSpeechText(opt);
-                        if (explainRead) {
-                            spoken = answerWithExplain(spoken, explainDiv ? explainDiv.textContent : '');
+                        if (tfMode) {
+                            // 判断题模式:不念选项文字(T/F 本身没信息量),只念解析
+                            if (explainRead && explainDiv) {
+                                speak(explainDiv.textContent.trim(), event)
+                            }
+                        } else {
+                            // 念的时候不要序号;explain 打开时,解析接在答案后面(中间加句号)
+                            let spoken = optionSpeechText(opt);
+                            if (explainRead) {
+                                spoken = answerWithExplain(spoken, explainDiv ? explainDiv.textContent : '');
+                            }
+                            speak(spoken, event)
                         }
-                        speak(spoken, event)
                         // 判断text是否只由字母, 数字，逗号,句号, -, 空格组成
                         // const lastContent = displayOptions[displayOptions.length-1].textContent
                         // if (/^[a-zA-Z0-9,.()’+@"':/;`→—\[\]\-\s]+$/.test(lastContent)) {
