@@ -129,8 +129,10 @@
 
     /* ---------- 书架 ---------- */
     /* 面板固定高度:上面新增区(固定),下面书单(占剩下的,自己滚)
-       这样书单永远有地方显示,不会被面板底边切掉 */
-    #pastePanel {
+       这样书单永远有地方显示,不会被面板底边切掉
+       注意用 :not(.hidden) —— 否则这条的 id 优先级会盖掉 .panel.hidden,
+       面板就永远关不掉了 */
+    #pastePanel:not(.hidden) {
         display: flex;
         flex-direction: column;
         height: 62vh;
