@@ -122,9 +122,29 @@
     .panel h3 { margin: 0 0 8px; font-size: 14px; color: var(--accent); font-weight: normal; }
     .panel .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
     .panel .row > label { min-width: 92px; font-size: 13px; color: var(--dim); }
-    .panel textarea { min-height: 150px; }
+    .panel textarea { min-height: 110px; }
     .panel .hintline { font-size: 12px; color: var(--dim); margin-top: 6px; }
     .panel .sep { height: 1px; background: var(--line); margin: 10px 0; }
+    .panel input[type="text"] { flex: 1; min-width: 160px; padding: 6px 8px; }
+
+    /* ---------- 书架 ---------- */
+    #shelfList { display: block; }
+    .shelf-item {
+        display: flex; align-items: center; gap: 8px;
+        padding: 5px 0; border-bottom: 1px solid var(--line);
+    }
+    .shelf-item:last-child { border-bottom: none; }
+    .shelf-item .nm {
+        flex: 1; min-width: 0; text-align: left;
+        background: none; border: none; font: inherit; color: var(--fg);
+        padding: 4px 0; cursor: pointer;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .shelf-item .nm:hover { color: var(--accent); }
+    .shelf-item.cur .nm { color: var(--accent); }
+    .shelf-item .cnt { font-size: 12px; color: var(--dim); white-space: nowrap; }
+    .shelf-item .del { padding: 3px 9px; font-size: 12px; }
+    .shelf-empty { font-size: 13px; color: var(--dim); padding: 6px 0; }
 
     /* ---------- 跳页对话框 ---------- */
     .dialog {
@@ -280,7 +300,7 @@
 <div class="topbar">
     <div class="group">
         <button id="btnOpen">打开文件</button>
-        <button id="btnPaste">粘贴 JSON</button>
+        <button id="btnPaste">书架</button>
         <button id="btnSettings">设置</button>
         <input type="file" id="fileInput" hidden>
     </div>
@@ -306,22 +326,34 @@
 </div>
 
 <div class="panel hidden" id="pastePanel">
-    <h3>粘贴 JSON</h3>
+    <h3>书架</h3>
+    <div class="row">
+        <label>名称</label>
+        <input type="text" id="bookName" placeholder="给这本书起个名字" autocomplete="off" spellcheck="false">
+    </div>
     <div class="row">
         <textarea id="pasteText" spellcheck="false" placeholder='{ "中文": "English" }'></textarea>
     </div>
     <div class="row">
-        <button id="btnLoadPaste" class="primary">加载</button>
+        <button id="btnLoadPaste" class="primary">保存并朗读</button>
+        <button id="btnReadClip">读取剪贴板</button>
         <button id="btnClosePaste">关闭</button>
         <span class="hintline">支持 {"中文": "英文"} 和 {"English": "中文"} 两种方向(自动识别);也支持 [[cn, en], ...]</span>
+        <span class="hintline" id="pasteHint">打开这个面板时会自动读取剪贴板</span>
     </div>
+    <div class="sep"></div>
+    <div class="row">
+        <label>已保存</label>
+        <span class="hintline" id="shelfHint" style="flex:1"></span>
+    </div>
+    <div id="shelfList"></div>
 </div>
 
 <div class="panel hidden" id="settingsPanel">
     <h3>设置</h3>
     <div class="row">
         <button id="btnOpen2">打开文件</button>
-        <button id="btnPaste2">粘贴 JSON</button>
+        <button id="btnPaste2">书架</button>
     </div>
     <div class="sep"></div>
     <div class="row">
@@ -393,10 +425,16 @@
     <div class="row">
         <label>中文朗读</label>
         <label class="check"><input type="checkbox" id="cnSpeak"> 用浏览器语音读中文</label>
-        <label style="min-width: auto; margin-left: 18px;">音频缓存</label>
-        <label class="check"><input type="checkbox" id="cacheToggle" checked> 记住已朗读的音频</label>
-        <button id="btnClearCache" style="margin-left: 18px">清空音频缓存</button>
+    </div>
+    <div class="row">
+        <label>缓存</label>
+        <button id="btnClearCache">清空音频缓存</button>
+        <button id="btnClearVoices">清空音色缓存</button>
         <span class="hintline" id="cacheInfo"></span>
+    </div>
+    <div class="row">
+        <label>说明</label>
+        <span class="hintline" id="cacheNote" style="flex: 1; min-width: 260px;"></span>
     </div>
     <div class="row">
         <label>额度统计</label>
@@ -462,6 +500,8 @@ const LS_INDEX = "book.index";
 const LS_SETTINGS = "book.settings";
 const LS_VOICES = "book.voices";
 const LS_USAGE = "book.usage";
+const LS_BOOKNAME = "book.name";   // 当前打开的是哪本书
+const LS_BOOKPOS = "book.pos";     // {书名: 读到第几条}
 
 // ---------------------------------------------------------------- DOM
 
@@ -500,7 +540,200 @@ let lockUntil = 0;         // 程序化滚动期间,忽略可见度回调
 let autoTimer = null;
 let observer = null;
 const ratios = new Map();
-const audioCache = new Map();   // key -> {url, size}
+const audioCache = new Map();   // key -> {url, size}   只放内存里还活着的 blob URL
+
+// ---------------------------------------------------------------- 持久缓存
+// 音频存进 IndexedDB,刷新页面、关标签页、重启浏览器都还在,
+// 只有在设置里手动点"清空"才会真的删掉。
+const IDB_NAME = "book-cache";
+const IDB_VER = 1;
+const ST_AUDIO = "audio";   // key -> Blob(原始音频)
+const ST_META = "meta";     // key -> {size, t}(大小和时间,用来算占用)
+const MEM_CACHE_MAX = 60;   // 内存里最多留多少个 blob URL,超了挤掉最老的(盘上的还在)
+
+let cacheApi = null;        // 音频缓存的读写接口
+let cacheOk = false;        // 这个环境能不能用 IndexedDB
+let idbReady = null;        // Promise,等 IndexedDB 打开完
+const cacheMeta = new Map(); // key -> {size, t}   盘上有哪些缓存、各占多大
+let cacheBytes = 0;
+const pinnedUrls = new Set();   // 正在准备播放的地址:先别让内存淘汰把它释放掉
+
+// 书架:单独一个库,跟音频缓存互不影响(清缓存不会删书)
+const LIB_NAME = "book-library";
+const LIB_VER = 1;
+const ST_BOOKS = "books";   // 书名 -> {name, n, t, entries}
+let libApi = null;         // 书架的读写接口
+let libOk = false;         // 这个环境能不能用 IndexedDB
+let libReady = null;       // Promise,等书架库打开完
+let shelf = [];            // 书架清单 [{name, n, t}]
+let currentBookName = "";  // 当前打开的是哪本书
+
+// 打开一个 IndexedDB,拿到连接
+function openIdbConn(name, ver, stores) {
+    return new Promise((resolve) => {
+        if (!window.indexedDB) { resolve(null); return; }
+        let req;
+        try { req = indexedDB.open(name, ver); }
+        catch (e) { resolve(null); return; }
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            stores.forEach((s) => {
+                if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
+            });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+    });
+}
+
+// 把一个连接包成一组 Promise 化的读写方法;连不上就全是"啥也没干"
+function idbApi(conn) {
+    const no = {
+        get: () => Promise.resolve(null),
+        getAll: () => Promise.resolve([]),
+        put: () => Promise.resolve(false),
+        del: () => Promise.resolve(false),
+        clear: () => Promise.resolve(false),
+    };
+    if (!conn) return no;
+    return {
+        get(store, key) {
+            return new Promise((resolve) => {
+                try {
+                    const req = conn.transaction(store, "readonly").objectStore(store).get(key);
+                    req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
+                    req.onerror = () => resolve(null);
+                } catch (e) { resolve(null); }
+            });
+        },
+        getAll(store) {
+            return new Promise((resolve) => {
+                const out = [];
+                try {
+                    const req = conn.transaction(store, "readonly").objectStore(store).openCursor();
+                    req.onsuccess = () => {
+                        const c = req.result;
+                        if (!c) { resolve(out); return; }
+                        out.push([c.key, c.value]);
+                        c.continue();
+                    };
+                    req.onerror = () => resolve(out);
+                } catch (e) { resolve(out); }
+            });
+        },
+        put(store, key, val) {
+            return new Promise((resolve, reject) => {
+                try {
+                    const tx = conn.transaction(store, "readwrite");
+                    tx.objectStore(store).put(val, key);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => reject(tx.error || new Error("写入失败"));
+                    tx.onabort = () => reject(tx.error || new Error("写入被中止"));
+                } catch (e) { reject(e); }
+            });
+        },
+        del(store, key) {
+            return new Promise((resolve) => {
+                try {
+                    const tx = conn.transaction(store, "readwrite");
+                    tx.objectStore(store).delete(key);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                } catch (e) { resolve(false); }
+            });
+        },
+        clear(store) {
+            return new Promise((resolve) => {
+                try {
+                    const tx = conn.transaction(store, "readwrite");
+                    tx.objectStore(store).clear();
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                } catch (e) { resolve(false); }
+            });
+        },
+    };
+}
+
+// 开机先把盘上的清单读进来:知道有哪些缓存、占多大
+// idbReady 让 cacheGet/cachePut 都能安全地等数据库打开
+// (再调一次也安全:先把旧的统计清掉,不会重复计数)
+function initCache() {
+    idbReady = openIdbConn(IDB_NAME, IDB_VER, [ST_AUDIO, ST_META]).then(async (conn) => {
+        cacheApi = idbApi(conn);
+        cacheOk = !!conn;
+        cacheMeta.clear();
+        cacheBytes = 0;
+        if (!conn) { updateCacheInfo(); return; }
+        const metas = await cacheApi.getAll(ST_META);
+        metas.forEach(([k, v]) => {
+            cacheMeta.set(k, v || { size: 0, t: 0 });
+            cacheBytes += (v && v.size) || 0;
+        });
+        updateCacheInfo();
+    });
+    return idbReady;
+}
+
+// 内存里记一条:blob URL + 大小。超上限就挤掉最老的(盘上的那份还在,下次播再取)
+function cacheRemember(key, url, size) {
+    const old = audioCache.get(key);
+    if (old && old.url !== url) URL.revokeObjectURL(old.url);   // 同一条重新合成过,旧的地址该释放
+    audioCache.set(key, { url, size });
+    while (audioCache.size > MEM_CACHE_MAX) {
+        let victim = null;
+        for (const [k, v] of audioCache) {
+            if (v.url === audioUrl) continue;         // 正在播的那条先别动
+            if (pinnedUrls.has(v.url)) continue;      // 正准备播的那条也先别动
+            victim = k;
+            break;
+        }
+        if (victim === null) break;
+        URL.revokeObjectURL(audioCache.get(victim).url);
+        audioCache.delete(victim);
+    }
+}
+
+// 取一份缓存:内存里有就直接给,没有就从 IndexedDB 读出来
+async function cacheGet(key) {
+    const mem = audioCache.get(key);
+    if (mem) return mem;
+    if (idbReady) await idbReady;      // 等数据库开好
+    if (!cacheOk || !cacheMeta.has(key)) return null;
+    const blob = await cacheApi.get(ST_AUDIO, key);
+    if (!blob) {                       // 清单说有、实际没有:当它不存在
+        const old = cacheMeta.get(key);
+        if (old) cacheBytes -= old.size || 0;
+        cacheMeta.delete(key);
+        cacheApi.del(ST_META, key);
+        updateCacheInfo();
+        return null;
+    }
+    const url = URL.createObjectURL(blob);
+    const size = (cacheMeta.get(key) && cacheMeta.get(key).size) || blob.size || 0;
+    cacheRemember(key, url, size);
+    return { url, size };
+}
+
+// 存一份:内存留一份 URL,盘上留一份原始音频
+async function cachePut(key, blob, url, size) {
+    cacheRemember(key, url, size);
+    if (idbReady) await idbReady;
+    if (!cacheOk) { updateCacheInfo(); return; }
+    try {
+        await cacheApi.put(ST_AUDIO, key, blob);
+        const old = cacheMeta.get(key);
+        if (old) cacheBytes -= old.size || 0;
+        cacheBytes += size || 0;
+        cacheMeta.set(key, { size: size || 0, t: Date.now() });
+        await cacheApi.put(ST_META, key, cacheMeta.get(key));
+    } catch (e) {
+        // 配额满了之类:播放不受影响,只是这条没存下来
+        showStatus("浏览器存储空间不足,这条音频没能存进缓存");
+    }
+    updateCacheInfo();
+}
 
 const settings = Object.assign({
     region: "",
@@ -513,7 +746,6 @@ const settings = Object.assign({
     cnClickNext: false,
     blankNext: false,
     cnSpeak: false,
-    cache: true,
     sysVoice: false,
     repeat: 1,
     continuous: false,
@@ -612,34 +844,28 @@ function parseLooseText(text) {
     return out;
 }
 
-function loadFromText(text, sourceName) {
+// 解析一段文本,返回 {list, loose} ;解析不出来返回 null(顺便报错)
+function parseEntries(text) {
     let parsed;
     try {
         parsed = JSON.parse(text);
     } catch (err) {
         const loose = parseLooseText(text);
-        if (loose && loose.length) {
-            setEntries(loose, 0);
-            showStatus(`不是合法 JSON,按两行一组解析出 ${loose.length} 条`, true);
-            return true;
-        }
+        if (loose && loose.length) return { list: loose, loose: true };
         showStatus(`JSON 解析失败: ${err.message}`);
-        return false;
+        return null;
     }
     try {
-        const list = normalizeEntries(parsed);
-        setEntries(list, 0);
-        showStatus(`已加载 ${list.length} 条${sourceName ? '(' + sourceName + ')' : ''}`, true);
-        return true;
+        return { list: normalizeEntries(parsed), loose: false };
     } catch (err) {
         showStatus(err.message);
-        return false;
+        return null;
     }
 }
 
 function setEntries(list, startIndex) {
     stopAudio();           // 换书了:正在播的也停掉
-    clearAudioCache();     // 换书了:之前合的音频全部释放
+    // 缓存不清:换书不影响已经合好的音频,它们留在盘上等下次用
     entries = list;
     index = startIndex || 0;
     saveEntries();
@@ -653,12 +879,26 @@ function saveEntries() {
     try {
         localStorage.setItem(LS_ENTRIES, JSON.stringify(entries));
         localStorage.setItem(LS_INDEX, String(index));
+        // 顺便记一下这本书读到哪了,下次点名打开接着念
+        if (currentBookName) {
+            const m = readPosMap();
+            m[currentBookName] = index;
+            localStorage.setItem(LS_BOOKPOS, JSON.stringify(m));
+        }
     } catch (e) { /* 忽略 */ }
+}
+
+function readPosMap() {
+    try {
+        const m = JSON.parse(localStorage.getItem(LS_BOOKPOS) || "{}");
+        return (m && typeof m === "object") ? m : {};
+    } catch (e) { return {}; }
 }
 
 function restoreEntries() {
     try {
         const raw = localStorage.getItem(LS_ENTRIES);
+        currentBookName = localStorage.getItem(LS_BOOKNAME) || "";
         if (!raw) return;
         const list = normalizeEntries(JSON.parse(raw));
         entries = list;
@@ -667,6 +907,131 @@ function restoreEntries() {
     } catch (e) {
         entries = [];
     }
+}
+
+// ---------------------------------------------------------------- 书架
+// 存下来的每本书是一条记录:{name, n(条数), t(保存时间), entries([{cn,en}])}
+// 存在另一个 IndexedDB 库里,跟音频缓存分开——清缓存不会把书删掉。
+
+function initLibrary() {
+    libReady = openIdbConn(LIB_NAME, LIB_VER, [ST_BOOKS]).then(async (conn) => {
+        libApi = idbApi(conn);
+        libOk = !!conn;
+        shelf = [];
+        if (conn) {
+            const all = await libApi.getAll(ST_BOOKS);
+            all.forEach(([k, v]) => {
+                shelf.push({
+                    name: String((v && v.name) || k),
+                    n: (v && v.n) || 0,
+                    t: (v && v.t) || 0,
+                });
+            });
+            shelf.sort((a, b) => b.t - a.t);
+        }
+        renderShelf();
+    });
+    return libReady;
+}
+
+// 把一本书存进书架(同名就是覆盖)
+async function saveBook(name, list) {
+    await libReady;
+    const rec = { name, n: list.length, t: Date.now(), entries: list };
+    try {
+        await libApi.put(ST_BOOKS, name, rec);
+    } catch (e) {
+        showStatus("存不进书架:浏览器存储空间不足");
+        return false;
+    }
+    const item = { name, n: list.length, t: rec.t };
+    const i = shelf.findIndex((b) => b.name === name);
+    if (i >= 0) shelf[i] = item;
+    else shelf.unshift(item);
+    renderShelf();
+    return true;
+}
+
+async function deleteBook(name) {
+    await libReady;
+    await libApi.del(ST_BOOKS, name);
+    shelf = shelf.filter((b) => b.name !== name);
+    renderShelf();
+}
+
+// 打开书架里的某一本:切过去、接着上次的地方念
+async function selectBook(name) {
+    await libReady;
+    const rec = await libApi.get(ST_BOOKS, name);
+    if (!rec || !Array.isArray(rec.entries) || !rec.entries.length) {
+        showStatus(`书架里找不到《${name}》`);
+        return;
+    }
+    const pos = readPosMap()[name] || 0;
+    // 先把"当前是这本"记上,setEntries 存进度时才会记到这本书名下
+    setCurrentBook(name);
+    setEntries(rec.entries, pos >= 0 && pos < rec.entries.length ? pos : 0);
+    pastePanel.classList.add("hidden");
+    showStatus(`《${name}》共 ${rec.entries.length} 条`, true);
+    play();
+}
+
+function setCurrentBook(name) {
+    currentBookName = name || "";
+    try { localStorage.setItem(LS_BOOKNAME, currentBookName); } catch (e) { /* 忽略 */ }
+    renderShelf();
+}
+
+// 把书架画出来:一行一本书,点名字打开,右边一个删除
+function renderShelf() {
+    const box = $("shelfList");
+    if (!box) return;
+    const hint = $("shelfHint");
+    if (hint) hint.textContent = shelf.length ? `共 ${shelf.length} 本` : "";
+    box.textContent = "";
+    if (!shelf.length) {
+        const d = document.createElement("div");
+        d.className = "shelf-empty";
+        d.textContent = libOk
+            ? "书架还是空的。粘一段 JSON、给它起个名字,就会存在这儿。"
+            : "这个环境用不了 IndexedDB,书架没法保存。";
+        box.appendChild(d);
+        return;
+    }
+    shelf.forEach((b) => {
+        const row = document.createElement("div");
+        row.className = "shelf-item" + (b.name === currentBookName ? " cur" : "");
+
+        const nm = document.createElement("button");
+        nm.className = "nm";
+        nm.type = "button";
+        nm.textContent = b.name;
+        nm.title = "点开这一本";
+        nm.addEventListener("click", () => selectBook(b.name));
+
+        const cnt = document.createElement("span");
+        cnt.className = "cnt";
+        cnt.textContent = `${b.n} 条`;
+
+        const del = document.createElement("button");
+        del.className = "del";
+        del.type = "button";
+        del.textContent = "删除";
+        del.title = "从书架里删掉这一本";
+        del.addEventListener("click", async () => {
+            if (!confirm(`从书架删掉《${b.name}》?`)) return;
+            await deleteBook(b.name);
+            if (b.name === currentBookName) {
+                // 正在读的这本没了,但内容先留在屏幕上,不至于一片空白
+                setCurrentBook("");
+            }
+        });
+
+        row.appendChild(nm);
+        row.appendChild(cnt);
+        row.appendChild(del);
+        box.appendChild(row);
+    });
 }
 
 // ---------------------------------------------------------------- 幻灯片
@@ -788,7 +1153,7 @@ function buildSlides() {
         sec.className = "slide";
         const wrap = document.createElement("div");
         wrap.className = "slide-inner empty";
-        wrap.innerHTML = '还没有内容<br><span style="font-size:14px">打开本地文件,或点「粘贴 JSON」</span>';
+        wrap.innerHTML = '还没有内容<br><span style="font-size:14px">打开本地文件,或点「书架」</span>';
         sec.appendChild(wrap);
         stage.appendChild(sec);
         slides = [sec];
@@ -908,24 +1273,30 @@ function setIndex(i) {
 // 预取后面几条的音频:Azure REST 是整句合成完才发,延迟主要在合成,
 // 所以提前把后面几条合好,翻过去就能秒响(每条仍然只合成一次)
 const PREFETCH_AHEAD = 2;     // 最多提前生成几条(第 2 页时,提前把 3、4 页合好)
-const inflight = new Set();   // 正在合的 key,避免重复请求
+const inflight = new Map();   // 正在合的 key -> Promise,避免重复请求(重复请求会重复计费)
 
-function prefetchOne(i, p) {
+// 合成一条音频:已经在合了就等那次的 Promise,不重复请求 Azure
+function synthesize(key, text, voiceName, style, rate, volume) {
+    if (inflight.has(key)) return inflight.get(key);
+    const p = fetchAudio(text, voiceName, style, rate, volume).then((a) => {
+        cachePut(key, a.blob, a.url, a.size);
+        return a;
+    }).finally(() => { inflight.delete(key); });
+    inflight.set(key, p);
+    return p;
+}
+
+async function prefetchOne(i, p) {
     const item = entries[i];
     if (!item) return;
     const key = audioKey(i, p);
     if (!key) return;
-    if (audioCache.has(key)) return;    // 已经有了
+    if (audioCache.has(key)) return;    // 内存里已经有了
+    if (idbReady) await idbReady;       // 等清单读出来,才知道盘上有没有
+    if (cacheMeta.has(key)) return;     // 盘上已经有了,不用再合
     if (inflight.has(key)) return;      // 正在合
-    inflight.add(key);
-    fetchAudio(item.en, p.voice.Name, p.style, p.rate, p.volume)
-        .then((a) => {
-            audioCache.set(key, a);
-            trimCache();
-            updateCacheInfo();
-        })
-        .catch(() => { /* 预取失败无所谓,翻过去再正常取 */ })
-        .finally(() => { inflight.delete(key); });
+    synthesize(key, item.en, p.voice.Name, p.style, p.rate, p.volume)
+        .catch(() => { /* 预取失败无所谓,翻过去再正常取 */ });
 }
 
 // 要不要预取:自动朗读 或者 连续播放(下一句马上要念,得提前合好)
@@ -936,7 +1307,6 @@ function wantPrefetch() {
 function prefetchAhead() {
     if (settings.sysVoice) return;      // 系统音色模式:一条音频都不生成
     if (!wantPrefetch()) return;
-    if (!settings.cache) return;
     if (!entries.length || !settings.region) return;
     const n = entries.length;
     const p = currentParams();
@@ -950,7 +1320,6 @@ function prefetchAhead() {
 function prefetchCurrent() {
     if (settings.sysVoice) return;      // 系统音色模式:一条音频都不生成
     if (!wantPrefetch()) return;
-    if (!settings.cache) return;
     if (!entries.length || !settings.region) return;
     prefetchOne(index, currentParams());
 }
@@ -1093,13 +1462,17 @@ async function resolveRegion() {
 }
 
 // 音色列表缓存到 localStorage:刷新页面时先拿缓存顶上,下拉框立刻有内容
+// 缓存一直保留,不过期;按区域分别存,换区域不用丢掉原来那份。
+// 只有换 API key(旧列表对新 key 不一定有效)或手动清空才作废。
+
 function readCachedVoices() {
     try {
         const raw = localStorage.getItem(LS_VOICES);
         if (!raw) return null;
-        const o = JSON.parse(raw);
+        const all = JSON.parse(raw);
+        if (!all || typeof all !== "object") return null;
+        const o = all[settings.region || ""];
         if (!o || !Array.isArray(o.list) || !o.list.length) return null;
-        if (Date.now() - (o.t || 0) > 24 * 3600 * 1000) return null;   // 一天过期
         if (o.key && settings.key && o.key !== settings.key) return null;  // key 换了,旧缓存作废
         return o.list;
     } catch (e) {
@@ -1118,7 +1491,11 @@ function writeCachedVoices(list) {
                 VoiceTag: { VoicePersonalities: (v.VoiceTag && v.VoiceTag.VoicePersonalities) || [] }
             }));
         const save = slim.length ? slim : list;
-        localStorage.setItem(LS_VOICES, JSON.stringify({ t: Date.now(), key: settings.key, list: save }));
+        const all = {};
+        try { Object.assign(all, JSON.parse(localStorage.getItem(LS_VOICES) || "{}")); }
+        catch (e) { /* 旧数据坏了就重来 */ }
+        all[settings.region || ""] = { t: Date.now(), key: settings.key, list: save };
+        localStorage.setItem(LS_VOICES, JSON.stringify(all));
     } catch (e) { /* 装不下就算了 */ }
 }
 
@@ -1238,7 +1615,7 @@ async function fetchAudio(text, voiceName, style, rate, volume) {
     }
     const blob = await res.blob();
     addUsage(text.length);     // Azure 按输入字符计费,SSML 标签不算
-    return { url: URL.createObjectURL(blob), size: blob.size };
+    return { url: URL.createObjectURL(blob), size: blob.size, blob };
 }
 
 // 音频的生命周期:预生成下一条 -> 翻过去直接播 -> 再翻过去就把它删掉
@@ -1266,36 +1643,24 @@ function audioKey(i, p) {
     return paramsPrefix(p) + item.en;
 }
 
-// 缓存不因为"翻页"或"换角色"而丢东西:
-//   已经合好的、预生成的一律留着,只有两种情况会整体释放:
-//     1. 加载了新的 JSON —— 见 setEntries()
-//     2. 手动点"清空缓存"
-//   平时只在总体积超上限时,按插入顺序(最老的先丢)挤掉几条,正在播的那条永远不丢
-const MAX_CACHE_BYTES = 30 * 1024 * 1024;   // 约 30MB
+// 缓存策略:一直保留,不做任何自动淘汰。
+//   翻页、换书、换音色、换语速、换 key、刷新页面、关掉浏览器 —— 都不删。
+//   只有在设置里手动点"清空音频缓存"才会真的删掉。
+//   内存里只留最近用到的几十条 blob URL,其余随时可以从 IndexedDB 取回来。
 
-function trimCache() {
-    let bytes = 0;
-    audioCache.forEach((v) => { bytes += v.size || 0; });
-    if (bytes > MAX_CACHE_BYTES) {
-        for (const [k, v] of audioCache) {
-            if (bytes <= MAX_CACHE_BYTES) break;
-            if (v.url === audioUrl) continue;    // 正在播的先别动
-            URL.revokeObjectURL(v.url);
-            audioCache.delete(k);
-            bytes -= v.size || 0;
-        }
-    }
-    updateCacheInfo();
-}
-
-// 设置里显示缓存了多少条、占多少内存
+// 设置里显示缓存了多少条、占多少磁盘
 function updateCacheInfo() {
-    let bytes = 0;
-    audioCache.forEach((v) => { bytes += v.size || 0; });
-    const kb = bytes / 1024;
+    const kb = cacheBytes / 1024;
     const size = kb > 1024 ? (kb / 1024).toFixed(1) + " MB" : Math.round(kb) + " KB";
     const el = $("cacheInfo");
-    if (el) el.textContent = audioCache.size ? `已缓存 ${audioCache.size} 条 / ${size}` : "";
+    if (el) el.textContent = cacheMeta.size ? `已缓存 ${cacheMeta.size} 条 / ${size}` : "";
+    const note = $("cacheNote");
+    if (!note) return;
+    if (cacheOk) {
+        note.textContent = "音频缓存存在浏览器的 IndexedDB 里,关页面、重启浏览器都还在,一直保留到你手动清除为止。";
+    } else {
+        note.textContent = "这个环境用不了 IndexedDB(浏览器限制),音频缓存只在本次打开期间有效。";
+    }
 }
 
 // ---------------- 额度统计 ----------------
@@ -1412,7 +1777,7 @@ async function play(which) {
     const token = ++fetchToken;
     const cacheKey = audioKey(i, p);
 
-    let cached = settings.cache ? audioCache.get(cacheKey) : null;
+    let cached = await cacheGet(cacheKey);
     let url = cached ? cached.url : null;
     if (!url) {
         btnPlay.disabled = true;
@@ -1422,10 +1787,9 @@ async function play(which) {
                 await loadVoices();
                 if (!settings.region) throw new Error("还没确定 Azure 区域");
             }
-            const a = await fetchAudio(item.en, p.voice.Name, p.style, p.rate, p.volume);
+            // synthesize 内部已经把音频存进缓存了,这里直接用
+            const a = await synthesize(cacheKey, item.en, p.voice.Name, p.style, p.rate, p.volume);
             url = a.url;
-            if (settings.cache) audioCache.set(cacheKey, a);
-            updateCacheInfo();
         } catch (err) {
             showStatus(`朗读失败: ${err.message}`);
             return;
@@ -1437,7 +1801,6 @@ async function play(which) {
     if (token !== fetchToken) return;   // 期间又切了条目
 
     audioUrl = url;
-    trimCache();          // 只留当前这条 + 下一条,其余释放
     repeatLeft = repeatTimes() - 1;   // 还要再念几遍
     audio = new Audio(url);
     audio.addEventListener("ended", () => {
@@ -1664,8 +2027,17 @@ function playSystem(i) {
 function handleFile(file) {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-        loadFromText(String(reader.result || ""), file.name);
+    reader.onload = async () => {
+        const r = parseEntries(String(reader.result || ""));
+        if (!r) return;
+        // 文件名去掉扩展名就是书名;重名就是同一本书,直接覆盖
+        const name = file.name.replace(/\.[^.]+$/, "") || file.name;
+        const existed = shelf.some((b) => b.name === name);
+        if (!await saveBook(name, r.list)) return;
+        setCurrentBook(name);
+        setEntries(r.list, 0);
+        showStatus(
+            `已加载《${name}》${existed ? "(覆盖了书架里的同名那本)" : ""},共 ${r.list.length} 条${r.loose ? "(按两行一组解析)" : ""}`, true);
     };
     reader.onerror = () => showStatus("文件读取失败");
     reader.readAsText(file, "utf-8");
@@ -1734,9 +2106,53 @@ fileInput.addEventListener("change", () => {
 function openFile() { fileInput.click(); }
 
 function togglePaste() {
+    const willOpen = pastePanel.classList.contains("hidden");
     pastePanel.classList.toggle("hidden");
     settingsPanel.classList.add("hidden");
-    if (!pastePanel.classList.contains("hidden")) $("pasteText").focus();
+    if (!willOpen) return;
+    renderShelf();
+    $("bookName").focus();
+    // 打开书架时自动从剪贴板取内容(框里已经有内容就不覆盖了)
+    if (!$("pasteText").value.trim()) readClipboard();
+}
+
+// 从剪贴板里把内容取回来
+// 浏览器只在用户手势里才让读,所以这个函数最好直接绑在点击事件上
+async function readClipboard() {
+    const hint = $("pasteHint");
+    const setHint = (s) => { if (hint) hint.textContent = s; };
+    if (!navigator.clipboard || !navigator.clipboard.readText) {
+        setHint("这个浏览器不支持直接读剪贴板,请把内容手动粘到上面的框里");
+        return;
+    }
+    try {
+        const text = await navigator.clipboard.readText();
+        if (!text || !text.trim()) {
+            setHint("剪贴板是空的,可以把内容手动粘到上面的框里");
+            return;
+        }
+        $("pasteText").value = text;
+        setHint(`已从剪贴板读入 ${text.length} 个字符`);
+        suggestName(text);
+    } catch (err) {
+        setHint(`读不到剪贴板(${(err && err.message) || err}),请把内容手动粘到上面的框里`);
+    }
+}
+
+// 猜一个书名:就用第一句中文当标题(用户可以改)
+// 不去猜 JSON 里的 title/name 字段——那种键多半也是一句要翻译的话
+function suggestName(text) {
+    const inp = $("bookName");
+    if (!inp || inp.value.trim()) return;      // 用户已经填了就不动
+    let list = null;
+    try {
+        list = normalizeEntries(JSON.parse(text));
+    } catch (e) {
+        list = parseLooseText(text);
+    }
+    if (!list || !list.length) return;
+    const name = String(list[0].cn || "").replace(/\s+/g, " ").trim().slice(0, 24);
+    if (name) inp.value = name;
 }
 
 function toggleSettings() {
@@ -1755,16 +2171,29 @@ $("btnSettings").addEventListener("click", toggleSettings);
 $("btnMenu").addEventListener("click", toggleSettings);
 $("btnClosePaste").addEventListener("click", () => pastePanel.classList.add("hidden"));
 $("btnCloseSettings").addEventListener("click", () => settingsPanel.classList.add("hidden"));
-$("btnLoadPaste").addEventListener("click", () => {
+$("btnLoadPaste").addEventListener("click", async () => {
+    await libReady;               // 等书架清单读出来,重名判断才准
     const text = $("pasteText").value;
-    if (!text.trim()) { showStatus("先粘点内容"); return; }
-    if (loadFromText(text)) pastePanel.classList.add("hidden");
+    if (!text.trim()) { showStatus("先粘点内容,或者点「读取剪贴板」"); return; }
+    const name = $("bookName").value.trim();
+    if (!name) { showStatus("先给这本书起个名字"); $("bookName").focus(); return; }
+    const r = parseEntries(text);
+    if (!r) return;
+    if (shelf.some((b) => b.name === name)) {
+        if (!confirm(`《${name}》已经在书架里了,要覆盖吗?`)) return;
+    }
+    if (!await saveBook(name, r.list)) return;
+    setCurrentBook(name);
+    setEntries(r.list, 0);
+    $("pasteText").value = "";
+    $("bookName").value = "";
+    pastePanel.classList.add("hidden");
+    showStatus(`已保存《${name}》,共 ${r.list.length} 条${r.loose ? "(按两行一组解析)" : ""}`, true);
+    play();
 });
+$("btnReadClip").addEventListener("click", readClipboard);
 $("pasteText").addEventListener("paste", () => {
-    setTimeout(() => {
-        const text = $("pasteText").value;
-        if (text.trim()) loadFromText(text);
-    }, 0);
+    setTimeout(() => { suggestName($("pasteText").value); }, 0);
 });
 
 btnPlay.addEventListener("click", togglePlay);
@@ -1816,19 +2245,41 @@ styleSelectM.addEventListener("change", () => {
     prefetchAhead();
 });
 
-// 清空缓存:不动正在播的那条(免得打断),它等停了自然会释放
-function clearAudioCache() {
+// 清空音频缓存:内存里的 URL 全部释放,IndexedDB 里的音频全部删掉
+// 正在播的那条先留着(免得打断),它等停了自然会释放
+async function clearAudioCache() {
     const keep = audioUrl;
     audioCache.forEach((v) => {
         if (v.url !== keep) URL.revokeObjectURL(v.url);
     });
     audioCache.clear();
+    cacheMeta.clear();
+    cacheBytes = 0;
+    if (idbReady) await idbReady;
+    await cacheApi.clear(ST_AUDIO);
+    await cacheApi.clear(ST_META);
     updateCacheInfo();
 }
 
-$("btnClearCache").addEventListener("click", () => {
-    clearAudioCache();
+$("btnClearCache").addEventListener("click", async () => {
+    await clearAudioCache();
     showStatus("音频缓存已清空", true);
+});
+
+// 清空音色列表缓存:存的那份删掉,马上重新拉一份回来
+$("btnClearVoices").addEventListener("click", async () => {
+    try { localStorage.removeItem(LS_VOICES); } catch (e) { /* 忽略 */ }
+    voices = FALLBACK_VOICES.slice();
+    voicesLoaded = false;
+    voicesSource = "fallback";
+    renderVoiceOptions();
+    if (settings.sysVoice || !settings.region) {
+        showStatus("音色列表缓存已清空", true);
+        return;
+    }
+    showStatus("音色列表缓存已清空,正在重新拉取 ...");
+    await loadVoices(true);
+    showStatus("音色列表缓存已清空并重新拉取", true);
 });
 
 function bindRange(id, outId, key) {
@@ -1932,7 +2383,6 @@ function syncBlank(src, dst) {
 $("blankChk").addEventListener("change", function () { syncBlank(this, $("blankChkM")); });
 $("blankChkM").addEventListener("change", function () { syncBlank(this, $("blankChk")); });
 bindCheck("cnSpeak", "cnSpeak");
-bindCheck("cacheToggle", "cache", () => { if (!settings.cache) clearAudioCache(); });
 
 // 系统音色开关:打开后用手机/浏览器自带的英文嗓音,不再请求 Azure、不生成音频
 function applySysVoiceUi() {
@@ -1964,13 +2414,11 @@ $("sysChk").addEventListener("change", function () { syncSysVoice(this); });
 $("regionInput").addEventListener("change", function () {
     settings.region = this.value.trim();
     saveSettings();
-    clearAudioCache();
 });
 $("keyInput").addEventListener("change", function () {
     settings.key = this.value.trim();
     saveSettings();
     voicesLoaded = false;
-    clearAudioCache();
 });
 $("btnTestVoice").addEventListener("click", async () => {
     settings.region = $("regionInput").value.trim();
@@ -2045,7 +2493,6 @@ function applySettingsToUi() {
     $("blankChkM").checked = !!settings.blankNext;
     document.body.classList.toggle("cn-next", !!settings.cnClickNext);
     $("cnSpeak").checked = !!settings.cnSpeak;
-    $("cacheToggle").checked = settings.cache !== false;
     COMMON_REGIONS.forEach((r) => {
         const opt = document.createElement("option");
         opt.value = r;
@@ -2062,6 +2509,8 @@ buildSlides();
 scrollToSlide(index, false);
 applyAnim();
 updateCounter();
+initCache();                      // 读出磁盘上的缓存清单
+initLibrary();                    // 读出书架上有哪些书
 loadSystemVoices();               // 读一下系统自带的音色列表
 if (!settings.sysVoice) loadVoices();   // 系统音色模式下不联网、不试区域
 </script>
