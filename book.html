@@ -549,7 +549,7 @@ const LS_SETTINGS = "book.settings";
 const LS_VOICES = "book.voices";
 const LS_USAGE = "book.usage";
 const LS_BOOKNAME = "book.name";   // 当前打开的是哪本书
-const LS_BOOKPOS = "book.pos";     // {书名: 读到第几条}
+const LS_BOOKPOS = "book.pos";     // {书名: 读到第几条}(记录用:换书现在一律从第一条开始)
 
 // ---------------------------------------------------------------- DOM
 
@@ -945,7 +945,7 @@ function saveEntries() {
     try {
         localStorage.setItem(LS_ENTRIES, JSON.stringify(entries));
         localStorage.setItem(LS_INDEX, String(index));
-        // 顺便记一下这本书读到哪了,下次点名打开接着念
+        // 顺便记一下这本书读到哪了(只是个记录;换书一律从第一条开始播)
         if (currentBookName) {
             const m = readPosMap();
             m[currentBookName] = index;
@@ -1029,7 +1029,8 @@ async function deleteBook(name) {
     renderShelf();
 }
 
-// 打开书架里的某一本:切过去、接着上次的地方念
+// 打开书架里的某一本:切过去、从第一页开始念
+// (以前是接着上次读到的地方,换本书还从中间开始,听着莫名其妙)
 // opts.keepPanel = 自动换书时用,别把书架面板收起来
 async function selectBook(name, opts) {
     await libReady;
@@ -1038,10 +1039,9 @@ async function selectBook(name, opts) {
         showStatus(`书架里找不到《${name}》`);
         return;
     }
-    const pos = readPosMap()[name] || 0;
-    // 先把"当前是这本"记上,setEntries 存进度时才会记到这本书名下
+    // 先把"当前是这本"记上,存进度时才记到这本书名下
     setCurrentBook(name);
-    setEntries(rec.entries, pos >= 0 && pos < rec.entries.length ? pos : 0);
+    setEntries(rec.entries, 0);      // 换书一律从第一条开始
     if (!opts || !opts.keepPanel) pastePanel.classList.add("hidden");
     showStatus(`《${name}》共 ${rec.entries.length} 条`, true);
     play();
