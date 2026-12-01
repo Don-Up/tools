@@ -128,10 +128,28 @@
     .panel input[type="text"] { flex: 1; min-width: 160px; padding: 6px 8px; }
 
     /* ---------- 书架 ---------- */
-    #shelfList { display: block; }
+    /* 面板固定高度:上面新增区(固定),下面书单(占剩下的,自己滚)
+       这样书单永远有地方显示,不会被面板底边切掉 */
+    #pastePanel {
+        display: flex;
+        flex-direction: column;
+        height: 62vh;
+        max-height: 62vh;
+        overflow: hidden;
+    }
+    #pastePanel > h3,
+    #pastePanel > .row,
+    #pastePanel > .sep { flex: 0 0 auto; }
+    #pastePanel textarea { min-height: 56px; height: 84px; }
+    #shelfList {
+        flex: 1 1 0;
+        min-height: 44px;
+        overflow-y: auto;
+        border-top: 1px solid var(--line);
+    }
     .shelf-item {
         display: flex; align-items: center; gap: 8px;
-        padding: 5px 0; border-bottom: 1px solid var(--line);
+        padding: 7px 0; border-bottom: 1px solid var(--line);
     }
     .shelf-item:last-child { border-bottom: none; }
     .shelf-item .nm {
@@ -143,6 +161,7 @@
     .shelf-item .nm:hover { color: var(--accent); }
     .shelf-item.cur .nm { color: var(--accent); }
     .shelf-item .cnt { font-size: 12px; color: var(--dim); white-space: nowrap; }
+    .shelf-item .when { font-size: 11px; color: var(--dim); white-space: nowrap; }
     .shelf-item .del { padding: 3px 9px; font-size: 12px; }
     .shelf-empty { font-size: 13px; color: var(--dim); padding: 6px 0; }
 
@@ -292,6 +311,7 @@
             box-shadow: 0 -8px 30px rgba(0, 0, 0, .5);
         }
         .panel .row > label { min-width: 76px; }
+        #pastePanel { height: 82vh; max-height: 82vh; height: 82dvh; max-height: 82dvh; }
     }
 </style>
 </head>
@@ -934,9 +954,13 @@ function initLibrary() {
     return libReady;
 }
 
-// 把一本书存进书架(同名就是覆盖)
+// 把一本书存进书架(同名就是覆盖,覆盖前一定问一句)
+// 粘贴和打开文件都走这里,所以不存在"悄悄把旧的那本冲掉"的情况
 async function saveBook(name, list) {
     await libReady;
+    if (shelf.some((b) => b.name === name)) {
+        if (!confirm(`《${name}》已经在书架里了,要覆盖吗?`)) return false;
+    }
     const rec = { name, n: list.length, t: Date.now(), entries: list };
     try {
         await libApi.put(ST_BOOKS, name, rec);
@@ -1006,12 +1030,16 @@ function renderShelf() {
         nm.className = "nm";
         nm.type = "button";
         nm.textContent = b.name;
-        nm.title = "点开这一本";
+        nm.title = "点开这一本" + (b.t ? `（存于 ${new Date(b.t).toLocaleString()}）` : "");
         nm.addEventListener("click", () => selectBook(b.name));
 
         const cnt = document.createElement("span");
         cnt.className = "cnt";
         cnt.textContent = `${b.n} 条`;
+
+        const when = document.createElement("span");
+        when.className = "when";
+        when.textContent = b.t ? fmtTime(b.t) : "";
 
         const del = document.createElement("button");
         del.className = "del";
@@ -1029,9 +1057,18 @@ function renderShelf() {
 
         row.appendChild(nm);
         row.appendChild(cnt);
+        row.appendChild(when);
         row.appendChild(del);
         box.appendChild(row);
     });
+}
+
+// 存的时间:只到分钟,够分辨两本书了
+function fmtTime(t) {
+    const d = new Date(t);
+    if (isNaN(d.getTime())) return "";
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 // ---------------------------------------------------------------- 幻灯片
@@ -1544,6 +1581,8 @@ function currentVoice() {
     return voices.find((v) => v.Name === name) || voices[0] || FALLBACK_VOICES[0];
 }
 
+// 填下拉框;prev 是想选中的音色名
+// 返回 true = 列表里真有这个音色并且选上了;false = 没选上(显示第一项)
 function fillVoiceSelect(sel, prev) {
     sel.innerHTML = "";
     const english = voices.filter((v) => /^en/i.test(v.Locale || ""));
@@ -1557,15 +1596,23 @@ function fillVoiceSelect(sel, prev) {
         opt.textContent = `${v.DisplayName || v.ShortName || v.Name} (${v.Locale || ""}${gender ? " " + gender : ""}) ${v.Name}${tag}`;
         sel.appendChild(opt);
     });
-    if (prev && voices.some((v) => v.Name === prev)) sel.value = prev;
+    // 要在"真正显示出来的这些"里找,不能拿整个 voices 找
+    // (列表里没有的话,sel.value = prev 会把下拉框清空,变成空白项)
+    if (prev && list.some((v) => v.Name === prev)) {
+        sel.value = prev;
+        return true;
+    }
+    return false;
 }
 
 function renderVoiceOptions() {
-    const prev = voiceSelect.value || settings.voice || "";
-    fillVoiceSelect(voiceSelect, prev);
+    // settings.voice 才是"上次选的是哪个"(存在本地),下拉框当前值可能只是渲染时被重置的默认值
+    const prev = settings.voice || voiceSelect.value || "";
+    const matched = fillVoiceSelect(voiceSelect, prev);
     fillVoiceSelect(voiceSelectM, voiceSelect.value);
     renderStyleOptions();
-    settings.voice = voiceSelect.value;    // 记下当前选中的,刷新后能选回来
+    // 选上了就记下来;列表里还没有这个音色(缓存不全、完整列表还没到)就先别把老的选择冲掉
+    if (matched || !settings.voice) settings.voice = voiceSelect.value;
     settings.style = styleSelect.value;
     saveSettings();
 }
@@ -2028,9 +2075,10 @@ function handleFile(file) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
+        await libReady;
         const r = parseEntries(String(reader.result || ""));
         if (!r) return;
-        // 文件名去掉扩展名就是书名;重名就是同一本书,直接覆盖
+        // 文件名去掉扩展名就是书名;同名会问一句再覆盖
         const name = file.name.replace(/\.[^.]+$/, "") || file.name;
         const existed = shelf.some((b) => b.name === name);
         if (!await saveBook(name, r.list)) return;
@@ -2111,6 +2159,9 @@ function togglePaste() {
     settingsPanel.classList.add("hidden");
     if (!willOpen) return;
     renderShelf();
+    // 列表自己会滚,打开时回到最上面(最新存的那本在最前)
+    const box = $("shelfList");
+    if (box) box.scrollTop = 0;
     $("bookName").focus();
     // 打开书架时自动从剪贴板取内容(框里已经有内容就不覆盖了)
     if (!$("pasteText").value.trim()) readClipboard();
@@ -2179,9 +2230,6 @@ $("btnLoadPaste").addEventListener("click", async () => {
     if (!name) { showStatus("先给这本书起个名字"); $("bookName").focus(); return; }
     const r = parseEntries(text);
     if (!r) return;
-    if (shelf.some((b) => b.name === name)) {
-        if (!confirm(`《${name}》已经在书架里了,要覆盖吗?`)) return;
-    }
     if (!await saveBook(name, r.list)) return;
     setCurrentBook(name);
     setEntries(r.list, 0);
