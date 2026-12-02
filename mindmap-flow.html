@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>流程图填空（暗黑模式）</title>
+    <style>
+        :root {
+            --bg-color:  #363B40;
+            --side-bar-bg-color: #2E3033;
+            --text-color: #b8bfc6;
+            --select-text-bg-color:#4a89dc;
+            --item-hover-bg-color: #0a0d16;
+            --control-text-color: #b7b7b7;
+            --control-text-hover-color: #eee;
+            --window-border: 1px solid #555;
+            --active-file-bg-color: rgb(34, 34, 34);
+            --active-file-border-color: #8d8df0;
+            --primary-color: #6dc1e7;
+            --rawblock-edit-panel-bd: #333;
+            --search-select-bg-color: #428bca;
+        }
+
+        html {
+            font-size: 18px;
+            -webkit-font-smoothing: antialiased;
+            background-color: var(--bg-color);
+        }
+
+        body {
+            margin: 0;
+            padding: 20px;
+            background: var(--bg-color);
+            color: var(--text-color);
+            font-family: Arial, sans-serif;
+            line-height: 1.625rem;
+        }
+
+        b { color: gold; }
+
+        /* Tab styles */
+        .tab-container {
+            display: flex;
+            align-items: center;
+            padding: 10px 20px;
+            background: #252525;
+            border-bottom: 1px solid #333;
+            gap: 5px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+            /* 固定在页面顶部，下面的流程图滚动时 Tab 栏不动 */
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .tab {
+            padding: 8px 16px;
+            background: #333;
+            color: #aaa;
+            border: none;
+            border-radius: 4px 4px 0 0;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+
+        .tab:hover { background: #444; color: #ddd; }
+        .tab.active { background: #1e1e1e; color: #fff; }
+
+        .tab-close {
+            margin-left: 8px;
+            color: #888;
+            font-size: 12px;
+        }
+
+        .tab-close:hover { color: #ff6b6b; }
+
+        .add-tab-btn {
+            padding: 8px 12px;
+            background: #2a2a2a;
+            color: #888;
+            border: 1px dashed #444;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .add-tab-btn:hover {
+            background: #333;
+            color: #aaa;
+            border-color: #555;
+        }
+
+        .help-btn {
+            padding: 8px 12px;
+            background: #2a2a2a;
+            color: #aaa;
+            border: 1px solid #444;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .help-btn:hover {
+            background: #333;
+            color: #fff;
+            border-color: #555;
+        }
+
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        /* 隐藏原始文本容器 */
+        #source-text { display: none; }
+
+        /* 流程图容器 */
+        .flow-container {
+            width: 100%;
+            max-width: 92%;
+            margin: 0 auto;
+            padding: 0;
+            overflow-x: auto;
+        }
+
+        .flow-container svg { max-width: 100%; height: auto; }
+
+        /* mermaid 缩放后的 foreignObject 需要显式开启指针事件，否则内部元素点不到 */
+        .flow-container foreignObject { pointer-events: all; overflow: visible; }
+
+        /* 流程图里的 input */
+        .flow-container input {
+            font-size: 14px;
+            font-family: 微软雅黑, Arial, sans-serif;
+            border: 1px solid #888;
+            border-radius: 3px;
+            padding: 1px 4px;
+            outline: none;
+            color: #333;
+            background: lightgrey;
+            margin: 0 2px;
+            text-align: center;
+            vertical-align: middle;
+            max-width: 100%;
+        }
+
+        .flow-container input::selection { background-color: lightgrey; color: #333; }
+        .flow-container input::-moz-selection { background-color: lightgrey; color: #333; }
+
+        /* 流程图标签里的 <small>：12px 灰色的小字注释
+           （<small> 会被 mermaid 当 HTML 渲染在 foreignObject 里） */
+        .flow-container small {
+            font-size: 12px;
+            color: #999;
+        }
+
+        input::placeholder { opacity: 1; color: #999; }
+
+        /* 提示文本样式 */
+        .paste-hint {
+            text-align: center;
+            color: #999;
+            font-size: 16px;
+            margin: 50px 0;
+        }
+
+        .paste-hint code {
+            color: #7ee787;
+            background: #2a2a2a;
+            padding: 1px 5px;
+            border-radius: 3px;
+        }
+
+        .flow-error {
+            text-align: center;
+            color: #ff8080;
+            font-size: 15px;
+            margin: 30px 0;
+            white-space: pre-wrap;
+        }
+
+        /* ---------- 帮助弹窗 ---------- */
+        .help-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+        }
+        .help-overlay.show { display: flex; }
+
+        .help-panel {
+            position: relative;
+            background: var(--side-bar-bg-color);
+            border: var(--window-border);
+            border-radius: 8px;
+            width: 90%;
+            max-width: 700px;
+            max-height: 82vh;
+            overflow-y: auto;
+            padding: 18px 28px 24px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+        }
+
+        .help-panel h2 {
+            margin: 0 0 4px;
+            font-size: 20px;
+            color: var(--primary-color);
+        }
+
+        .help-panel h3 {
+            margin: 18px 0 6px;
+            font-size: 15px;
+            color: gold;
+        }
+
+        .help-panel ul {
+            margin: 0;
+            padding-left: 22px;
+        }
+
+        .help-panel li {
+            margin: 5px 0;
+            font-size: 15px;
+            line-height: 1.5;
+        }
+
+        .help-panel kbd {
+            display: inline-block;
+            min-width: 18px;
+            padding: 1px 7px;
+            border: 1px solid #555;
+            border-bottom-width: 2px;
+            border-radius: 4px;
+            background: #1e1e1e;
+            color: #7ee787;
+            font-family: Consolas, Monaco, monospace;
+            font-size: 13px;
+            text-align: center;
+        }
+
+        .help-close {
+            position: absolute;
+            top: 10px;
+            right: 14px;
+            background: none;
+            border: none;
+            color: #aaa;
+            font-size: 24px;
+            line-height: 1;
+            cursor: pointer;
+        }
+        .help-close:hover { color: #ff6b6b; }
+
+        .help-note {
+            margin-top: 16px;
+            padding-top: 12px;
+            border-top: 1px solid #444;
+            color: #999;
+            font-size: 13px;
+            line-height: 1.6;
+        }
+
+        .help-panel code {
+            color: #7ee787;
+            background: #2a2a2a;
+            padding: 1px 5px;
+            border-radius: 3px;
+        }
+
+        /* 移动端适配 */
+        @media (max-width: 768px) {
+            .flow-container { margin: 10px 0; max-width: 100%; }
+            .flow-container input { font-size: 12px; padding: 0 2px; margin: 0 1px; }
+            .paste-hint { font-size: 14px; margin: 30px 0; }
+        }
+    </style>
+</head>
+<body>
+<!-- Tab container -->
+<div class="tab-container" id="tabContainer">
+    <button class="add-tab-btn" id="addTabBtn">+ Add Tab</button>
+    <button class="help-btn" id="helpBtn" title="操作提示 (Alt+1)">?</button>
+</div>
+
+<!-- Tab contents container -->
+<div id="tabContents"></div>
+
+<!-- 原始文本容器（隐藏） -->
+<div id="source-text"></div>
+
+<!-- Audio for timer notification -->
+<audio id="dingSound" src="mp3/bounce.mp3"></audio>
+
+<!-- 帮助弹窗（Alt+1 打开/关闭） -->
+<div class="help-overlay" id="helpOverlay">
+    <div class="help-panel">
+        <button class="help-close" id="helpClose" title="关闭">×</button>
+        <h2>操作提示</h2>
+
+        <h3>流程图</h3>
+        <ul>
+            <li><kbd>Ctrl</kbd>+<kbd>V</kbd> —— 粘贴 mermaid 流程图源码（粘贴到当前 Tab）</li>
+            <li><kbd>Alt</kbd>+<kbd>1</kbd> —— 打开 / 关闭本帮助（也可点右上角 <b>?</b> 按钮）</li>
+            <li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> 或 <kbd>?</kbd> —— 同上（浏览器占用 Alt+数字 时用这两个）</li>
+            <li><kbd>Esc</kbd> —— 关闭本帮助</li>
+        </ul>
+
+        <h3>Tab</h3>
+        <ul>
+            <li><kbd>Alt</kbd>+点击 —— 重命名 Tab</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+点击 —— 本图所有填空开始 2 分钟倒计时</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+点击 —— 本图所有填空开始 10 分钟倒计时</li>
+            <li>点击 <b>×</b> —— 关闭该 Tab（最后一个 Tab 关掉会自动新建一个）</li>
+        </ul>
+
+        <h3>填空（鼠标点击输入框）</h3>
+        <ul>
+            <li>单击 —— 显示答案</li>
+            <li><kbd>Ctrl</kbd>+单击 —— 清空</li>
+            <li><kbd>Shift</kbd>+单击 —— 显示本图所有答案</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+单击 —— 清空本图所有填空</li>
+            <li><kbd>Alt</kbd>+单击 —— 仅聚焦，不显示答案</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+单击 —— 2 分钟倒计时</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+单击 —— 10 分钟倒计时</li>
+        </ul>
+
+        <h3>填空（键盘）</h3>
+        <ul>
+            <li>直接输入 <kbd>2</kbd><kbd>m</kbd> 或 <kbd>1</kbd><kbd>0</kbd><kbd>m</kbd> —— 开始倒计时</li>
+            <li><kbd>`</kbd> —— 逐字填入下一个字符</li>
+            <li><kbd>F2</kbd> —— 显示当前答案</li>
+            <li><kbd>F3</kbd> —— 失焦</li>
+            <li><kbd>F4</kbd> —— 恢复到初始长度</li>
+            <li><kbd>F6</kbd> —— 显示本图所有答案</li>
+        </ul>
+
+        <div class="help-note">
+            源码写法：节点标签里用 <b>~答案~</b> 或 <b>~答案~~</b> 标记填空，例如
+            <code>A["开始 ~Start~~"]</code>；粘贴的源码里 HTML 转义过的 <code>&amp;gt;</code> 会自动还原成 <code>&gt;</code>。<br>
+            标签里可以用 <code>&lt;small&gt;…&lt;/small&gt;</code> 加小字注释（12px 灰色），例如
+            <code>A["写参数模型&lt;small&gt;把模型转成 JSON Schema&lt;/small&gt;"]</code>。
+        </div>
+    </div>
+</div>
+
+<script>
+    // ============================================================
+    // 流程图填空版：结构模仿 mindmap.html
+    //   - Tab 管理、💡 通知、Ctrl+V 粘贴、input 倒计时都沿用原逻辑
+    //   - 区别：Tab 内容是 mermaid 流程图，节点标签里 ~答案~ 会变成 input
+    // ============================================================
+
+    // ---------- 填空哨兵 ----------
+    // 节点标签里的 ~答案~ / ~答案~~ 表示一个填空。
+    // mermaid 的标签用双引号包住，没法直接在里面塞 <input placeholder="xxx">
+    // （HTML 里的双引号会把标签截断，mermaid 解析失败）。
+    // 做法（参考 test.html）：渲染前先把 ~答案~~ 换成哨兵字符，
+    // mermaid 渲染完成后，再把哨兵还原成真正的 <input>。
+    const OPEN = String.fromCharCode(0xE000);   // 哨兵起始符
+    const CLOSE = String.fromCharCode(0xE001);  // 哨兵结束符
+
+    // Tab management
+    let tabCount = 0;
+    let activeTabId = null;
+
+    // 每个 Tab 的流程图源码
+    const tabSources = {};
+
+    // Timer management for inputs
+    const inputTimers = {};
+
+    // Add notification indicator to tab
+    function addTabNotification(tabId) {
+        const tab = document.querySelector(`.tab[data-tab-id="${tabId}"]`);
+        if (tab && !tab.textContent.includes('💡')) {
+            const closeBtn = tab.querySelector('.tab-close');
+            const tabName = tab.dataset.tabName || tab.textContent.replace('×', '').trim().replace('💡', '').trim();
+            tab.dataset.tabName = tabName;
+            if (closeBtn) {
+                tab.innerHTML = `${tabName} 💡<span class="tab-close" data-close="${tabId}">×</span>`;
+            }
+        }
+    }
+
+    // Clear notification indicator from tab
+    function clearTabNotification(tabId) {
+        const tab = document.querySelector(`.tab[data-tab-id="${tabId}"]`);
+        if (tab && tab.textContent.includes('💡')) {
+            const closeBtn = tab.querySelector('.tab-close');
+            const tabName = tab.dataset.tabName || tab.textContent.replace('×', '').trim().replace('💡', '').trim();
+            tab.innerHTML = `${tabName}<span class="tab-close" data-close="${tabId}">×</span>`;
+        }
+    }
+
+    // Helper function to start timer for an input
+    function startTimerForInput(input, minutes) {
+        // 已经在倒计时的先停掉
+        stopTimerForInput(input, false);
+
+        const totalSeconds = minutes * 60;
+        input.dataset.timerStarted = 'true';
+        input.dataset.timerTotalSeconds = totalSeconds;
+        input.dataset.timerOriginal = `${minutes}m`;
+        input.dataset.timerStartTime = Date.now();
+        input.style.color = "";
+        input.style.background = "";
+
+        const timerId = setInterval(() => {
+            const elapsed = Math.floor((Date.now() - parseInt(input.dataset.timerStartTime, 10)) / 1000);
+            const remaining = parseInt(input.dataset.timerTotalSeconds, 10) - elapsed;
+
+            if (remaining <= 0) {
+                clearInterval(timerId);
+                delete inputTimers[input.dataset.timerId];
+                input.value = input.dataset.timerOriginal || '';
+                input.style.color = "";
+                input.style.background = "#ff6666";
+                delete input.dataset.timerStarted;
+                delete input.dataset.timerTotalSeconds;
+                delete input.dataset.timerOriginal;
+                delete input.dataset.timerStartTime;
+                delete input.dataset.timerId;
+                const ding = document.getElementById('dingSound');
+                if (ding) ding.play();
+                const tabContent = input.closest('.tab-content');
+                if (tabContent) {
+                    addTabNotification(tabContent.dataset.tabId);
+                }
+            } else {
+                const mins = Math.floor(remaining / 60);
+                const secs = remaining % 60;
+                input.value = `${mins}:${secs.toString().padStart(2, '0')}`;
+            }
+        }, 250);
+
+        input.dataset.timerId = timerId;
+        inputTimers[timerId] = { input, interval: timerId };
+    }
+
+    // 停止倒计时（restore=false 时清空输入框）
+    function stopTimerForInput(input, restore) {
+        if (!input.dataset.timerId) return;
+        const timerId = parseInt(input.dataset.timerId, 10);
+        clearInterval(timerId);
+        delete inputTimers[timerId];
+        if (restore === false) {
+            input.value = '';
+            input.style.color = '#333';
+            input.style.background = 'lightgrey';
+        }
+        delete input.dataset.timerStarted;
+        delete input.dataset.timerTotalSeconds;
+        delete input.dataset.timerOriginal;
+        delete input.dataset.timerStartTime;
+        delete input.dataset.timerId;
+    }
+
+    const tabContainer = document.getElementById('tabContainer');
+    const tabContents = document.getElementById('tabContents');
+    const addTabBtn = document.getElementById('addTabBtn');
+
+    function createTab(name, id) {
+        const tab = document.createElement('button');
+        tab.className = 'tab active';
+        tab.dataset.tabId = id;
+        tab.innerHTML = `${name}<span class="tab-close" data-close="${id}">×</span>`;
+
+        tab.addEventListener('click', (e) => {
+            if (e.target.classList.contains('tab-close')) {
+                closeTab(e.target.dataset.close);
+            } else if (e.ctrlKey && e.altKey && e.shiftKey) {
+                // Ctrl+Alt+Shift click on tab: start 10m timer for all inputs
+                startTimerForAllInputs(id, 10);
+            } else if (e.ctrlKey && e.altKey) {
+                // Ctrl+Alt click on tab: start 2m timer for all inputs
+                startTimerForAllInputs(id, 2);
+            } else if (e.altKey) {
+                // Alt + click to rename tab
+                const newName = prompt('Enter new tab name:', tab.textContent.replace('×', '').trim());
+                if (newName && newName.trim()) {
+                    tab.innerHTML = `${newName.trim()}<span class="tab-close" data-close="${id}">×</span>`;
+                }
+            } else {
+                switchTab(id);
+            }
+        });
+
+        tabContainer.insertBefore(tab, addTabBtn);
+    }
+
+    function createTabContent(id) {
+        const content = document.createElement('div');
+        content.className = 'tab-content active';
+        content.id = `tab-content-${id}`;
+        content.innerHTML = `
+            <div class="paste-hint">
+                按下 <code>Ctrl+V</code> 粘贴 mermaid 流程图源码<br>
+                节点标签里用 <code>~答案~</code> 或 <code>~答案~~</code> 标记填空，例如 <code>A["开始 ~Start~~"]</code><br>
+                按下 <code>Alt+1</code> 查看操作提示
+            </div>
+            <div class="flow-container" id="flow-container-${id}"></div>
+        `;
+        tabContents.appendChild(content);
+        content.dataset.tabId = id;
+        return content;
+    }
+
+    function switchTab(id) {
+        document.querySelectorAll('.tab').forEach(t => {
+            t.classList.toggle('active', t.dataset.tabId === id);
+        });
+        document.querySelectorAll('.tab-content').forEach(c => {
+            c.classList.toggle('active', c.id === `tab-content-${id}`);
+        });
+        activeTabId = id;
+    }
+
+    function closeTab(id) {
+        const tab = document.querySelector(`.tab[data-tab-id="${id}"]`);
+        const content = document.getElementById(`tab-content-${id}`);
+
+        if (!tab || !content) return;
+
+        const wasActive = activeTabId === id;
+        const isLastTab = document.querySelectorAll('.tab').length <= 1;
+
+        // 关闭前停掉该 Tab 里所有倒计时
+        content.querySelectorAll('input').forEach(el => stopTimerForInput(el));
+
+        tab.remove();
+        content.remove();
+        delete tabSources[id];
+
+        if (isLastTab) {
+            addNewTab();
+        } else if (wasActive) {
+            const remainingTabs = document.querySelectorAll('.tab');
+            if (remainingTabs.length > 0) {
+                switchTab(remainingTabs[remainingTabs.length - 1].dataset.tabId);
+            }
+        }
+    }
+
+    function addNewTab() {
+        tabCount++;
+        const tabId = `tab-${tabCount}`;
+        const tabName = `Flow${tabCount}`;
+        createTab(tabName, tabId);
+        createTabContent(tabId);
+        switchTab(tabId);
+    }
+
+    addTabBtn.addEventListener('click', addNewTab);
+
+    // ---------- 朗读 ----------
+    let avaVoice = null;
+
+    function loadVoices() {
+        return new Promise((resolve) => {
+            let voices = window.speechSynthesis.getVoices();
+            if (voices.length > 0) {
+                resolve(voices);
+                return;
+            }
+            window.speechSynthesis.onvoiceschanged = function () {
+                voices = window.speechSynthesis.getVoices();
+                resolve(voices);
+            };
+        });
+    }
+
+    loadVoices().then(voices => {
+        avaVoice = voices.find(voice => voice.name === "Microsoft Ava Online (Natural) - English (United States)");
+    });
+
+    function speakText(text, force = false, element = null) {
+        if (!text) return;
+        if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            if (avaVoice) {
+                utterance.voice = avaVoice;
+            }
+            utterance.lang = 'en-US';
+            utterance.rate = 1;
+            utterance.volume = 1;
+            utterance.pitch = 1;
+            utterance.onend = () => {
+                if (element) element.style.visibility = "visible";
+            };
+            if (element) element.style.visibility = "hidden";
+            window.speechSynthesis.speak(utterance);
+        } else {
+            alert('您的浏览器不支持文本朗读功能');
+        }
+    }
+
+    // ---------- mermaid 加载 / 渲染 ----------
+    let mermaidPromise = null;
+    let renderSeq = 0;
+
+    function ensureMermaid() {
+        if (window.mermaid) return Promise.resolve(window.mermaid);
+        if (mermaidPromise) return mermaidPromise;
+        mermaidPromise = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js';
+            script.onload = () => {
+                window.mermaid.initialize({
+                    startOnLoad: false,
+                    theme: 'dark',
+                    securityLevel: 'loose',
+                    flowchart: {
+                        useMaxWidth: true,
+                        htmlLabels: true,
+                        curve: 'basis'
+                    }
+                });
+                resolve(window.mermaid);
+            };
+            script.onerror = () => reject(new Error('mermaid 加载失败'));
+            document.head.appendChild(script);
+        });
+        return mermaidPromise;
+    }
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+    }
+
+    // ---------- 源码预处理 ----------
+    // 1) 先解码 HTML 实体。
+    //    粘贴的流程图经常来自 HTML 页面 / Anki 字段，里面的 '>' 会被转义成 "&gt;"。
+    //    mermaid 的词法只认 ASCII 的 '>'：认不出来时 "--" 会被当成 START_LINK，
+    //    后面整行都被吞成连线文字，最后报
+    //    "Expecting 'LINK', 'UNICODE_TEXT', 'EDGE_TEXT', got 'STR'"。
+    //    test.html 之所以能正常解析，正是因为它的 extractSource() 解了实体。
+    // 2) 再把 ~答案~ / ~答案~~ 换成哨兵字符，渲染完再换回真正的 <input>。
+    function decodeEntities(text) {
+        return text
+            .replace(/&#(\d+);/g, (m, d) => {
+                const c = parseInt(d, 10);
+                return (c >= 0 && c <= 0x10FFFF) ? String.fromCodePoint(c) : m;
+            })
+            .replace(/&#x([0-9a-fA-F]+);/g, (m, h) => {
+                const c = parseInt(h, 16);
+                return (c >= 0 && c <= 0x10FFFF) ? String.fromCodePoint(c) : m;
+            })
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&');   // & 必须最后解，否则会二次解码
+    }
+
+    function preprocessSource(text) {
+        if (!text) return '';
+        return decodeEntities(text)
+            // 中文输入法/AI 输出里箭头头部常是全角 "＞"，mermaid 只认 ASCII ">"
+            .replace(/＞/g, '>')
+            // ~答案~ 和 ~答案~~ 都支持（test.html 只认 ~答案~~，这里放宽）
+            .replace(/~{1,2}([^~]+)~{1,2}/g, (all, answer) => OPEN + answer.trim() + CLOSE)
+            // 剩下的落单 ~ 直接去掉，避免 mermaid 词法报错
+            .replace(/~/g, '');
+    }
+
+    // 把流程图源码渲染到指定 Tab
+    async function renderFlow(tabId) {
+        const container = document.getElementById(`flow-container-${tabId}`);
+        if (!container) return;
+
+        const src = preprocessSource((tabSources[tabId] || '').trim());
+        if (!src) {
+            container.innerHTML = '';
+            return;
+        }
+
+        try {
+            await ensureMermaid();
+        } catch (e) {
+            container.innerHTML = `<div class="flow-error">mermaid 加载失败，请检查网络连接。</div>`;
+            return;
+        }
+
+        const renderId = `mf-${tabId}-${++renderSeq}`;
+        try {
+            const { svg, bindFunctions } = await window.mermaid.render(renderId, src);
+            container.innerHTML = svg;
+            if (bindFunctions) {
+                try { bindFunctions(container); } catch (e) { /* 忽略 */ }
+            }
+            injectInputs(container);
+            bindInputs(container, tabId);
+        } catch (e) {
+            // mermaid 解析失败时可能残留临时节点
+            const tmp = document.getElementById(`d${renderId}`);
+            if (tmp) tmp.remove();
+            const msg = String(e && e.message || e);
+            // 把真正送进 mermaid 的源码一起显示出来，方便对照排查
+            container.innerHTML = `<div class="flow-error">流程图解析失败：\n${escapeHtml(msg)}\n\n—— 实际送进 mermaid 的源码 ——\n${escapeHtml(src)}</div>`;
+        }
+    }
+
+    // ---------- 把哨兵换成真正的 input ----------
+    // 源码里已经没有 ~ 了，mermaid 只认得哨兵，
+    // 渲染完再把 哨兵...哨兵 换成 <input>。
+    // 只处理已经渲染进 <svg> 的文本节点（和 test.html 一致）：
+    // 页面里若还留着原始源码文本，不能动它，否则 mermaid 会读到被改过的文本。
+    function injectInputs(root) {
+        if (!root || root.innerHTML.indexOf(OPEN) === -1) return;
+
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+        const textNodes = [];
+        let n;
+        while ((n = walker.nextNode())) {
+            if (!n.nodeValue || n.nodeValue.indexOf(OPEN) === -1) continue;
+            const inSvg = n.parentNode && n.parentNode.closest && n.parentNode.closest('svg');
+            if (!inSvg) continue;
+            textNodes.push(n);
+        }
+
+        textNodes.forEach(node => {
+            const parent = node.parentNode;
+            if (!parent) return;
+            const text = node.nodeValue;
+            const frag = document.createDocumentFragment();
+            const re = new RegExp(OPEN + '([^' + CLOSE + ']*)' + CLOSE, 'g');
+            let last = 0;
+            let m;
+            while ((m = re.exec(text)) !== null) {
+                if (m.index > last) {
+                    frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+                }
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.setAttribute('data-answer', m[1].trim());
+                frag.appendChild(input);
+                last = m.index + m[0].length;
+            }
+            if (last < text.length) {
+                frag.appendChild(document.createTextNode(text.slice(last)));
+            }
+            parent.replaceChild(frag, node);
+        });
+    }
+
+    // ---------- input 交互 ----------
+    function countChineseCharacters(str) {
+        const chineseRegex = /[一-鿿㐀-䶿]|[\ud800-\udbff][\udc00-\udfff]/g;
+        const matches = str.match(chineseRegex);
+        return matches ? matches.length : 0;
+    }
+
+    // 判断单个字符是不是汉字（CJK 基本区 + 扩展 A + 扩展 B 及以上）
+    function isChineseChar(ch) {
+        return !!ch && /[一-鿿㐀-䶿]|[\ud800-\udbff][\udc00-\udfff]/.test(ch);
+    }
+
+    function bindInputs(container, tabId) {
+        let initialInputLength = 0;
+        container.querySelectorAll('input').forEach((input, index) => {
+            if (input.id === "inpInterval" || input.id === "useTTS") return;
+            if (input.dataset.bound) return;
+            input.dataset.bound = '1';
+
+            const answer = (input.getAttribute('data-answer') || '').trim();
+            input.setAttribute('data-answer', answer);
+
+            // placeholder 只显示答案的第一个字符作为提示；
+            // 第一个字符是汉字时不提示（汉字当提示没什么意义，反而占地方）
+            const firstChar = answer.charAt(0);
+            input.placeholder = (answer && !isChineseChar(firstChar)) ? firstChar : '';
+
+            initialInputLength = input.dataset.len || 0;
+            input.dataset.charIndex = "0";
+            input.dataset.wordIndex = "0";
+            input.value = answer.substring(0, initialInputLength);
+            input.dataset.charIndex = String(input.value.length);
+
+            const hanzi = countChineseCharacters(answer);
+            const length = answer.length;
+            let width;
+            let maxWidth;
+            if (hanzi > 2) {
+                // 汉字超过 2 个：宽度跟着汉字数量增长
+                // （汉字按 14px 算，其余字符按 8px 算；上限也跟着放宽）
+                const others = length - hanzi;
+                width = others * 8 + hanzi * 14;
+                maxWidth = Math.max(50, 30 + hanzi * 14);
+            } else {
+                width = Math.max(length * (length > 10 ? 8 : 10), 30);
+                maxWidth = 50;
+            }
+            width = Math.min(Math.max(width, 30), maxWidth);
+            input.style.width = width + 'px';
+
+            if (index === 0) input.focus();
+
+            // 监听输入事件
+            input.addEventListener('input', () => {
+                const targetString = answer.toLowerCase();
+                const userInput = input.value.toLowerCase();
+                input.dataset.charIndex = String(userInput.length);
+
+                // 倒计时：输入 "2m" / "10m" 开始计时
+                const timerMatch = userInput.match(/^(\d+)m$/);
+                if (timerMatch && !input.dataset.timerStarted) {
+                    startTimerForInput(input, parseInt(timerMatch[1], 10));
+                    return;
+                }
+
+                if (targetString) {
+                    if (userInput.replaceAll(" ", "") === targetString.replaceAll(" ", "")) {
+                        input.style.color = 'yellow';
+                    } else if (targetString.replaceAll(" ", "").includes(userInput.replaceAll(" ", ""))) {
+                        input.style.color = 'green';
+                    } else {
+                        input.style.color = 'red';
+                    }
+                }
+            });
+
+            input.addEventListener('focus', () => {
+                input.dataset.charIndex = String(input.value.length);
+                input.setSelectionRange(input.value.length, input.value.length);
+            });
+
+            // 点击逻辑
+            input.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+
+                // 清除 Tab 通知
+                const tabContent = input.closest('.tab-content');
+                if (tabContent) {
+                    clearTabNotification(tabContent.dataset.tabId);
+                }
+
+                // 正在倒计时 → 点击取消倒计时
+                if (input.dataset.timerId) {
+                    stopTimerForInput(input, false);
+                    return;
+                }
+
+                if (document.activeElement !== input) return;
+
+                if (event.shiftKey && event.ctrlKey && event.altKey) {
+                    // Ctrl+Shift+Alt: 10 分钟倒计时
+                    startTimerForInput(input, 10);
+                } else if (event.shiftKey && event.ctrlKey) {
+                    // Ctrl+Shift: 清空本图所有 input
+                    container.querySelectorAll('input').forEach(el => {
+                        if (el.id === "inpInterval" || el.id === "useTTS") return;
+                        el.value = "";
+                        el.dataset.charIndex = "0";
+                        el.dataset.wordIndex = "0";
+                        el.style.color = "#333";
+                        el.style.background = "lightgrey";
+                    });
+                } else if (event.ctrlKey && event.altKey) {
+                    // Ctrl+Alt: 2 分钟倒计时
+                    startTimerForInput(input, 2);
+                } else if (event.shiftKey) {
+                    // Shift: 显示本图所有答案
+                    container.querySelectorAll('input').forEach(el => {
+                        if (el.id === "inpInterval" || el.id === "useTTS") return;
+                        el.value = el.dataset.answer;
+                        el.dataset.charIndex = String(el.dataset.answer.length);
+                        el.style.color = 'yellow';
+                        el.style.background = '#666';
+                    });
+                } else if (event.altKey) {
+                    // Alt+click: 仅聚焦
+                    return;
+                } else if (event.ctrlKey) {
+                    // Ctrl: 清空
+                    input.value = "";
+                    input.dataset.charIndex = "0";
+                    input.dataset.wordIndex = "0";
+                    input.style.color = "#333";
+                    input.style.background = "lightgrey";
+                } else {
+                    // 普通点击：显示完整答案
+                    input.value = answer;
+                    input.dataset.charIndex = String(answer.length);
+                    input.style.color = 'yellow';
+                    input.style.background = '#666';
+                }
+            });
+
+            // 键盘逻辑
+            input.addEventListener('keydown', (event) => {
+                if (document.activeElement !== input) return;
+                if (event.key === '`') {
+                    event.preventDefault();
+                    let charIndex = parseInt(input.dataset.charIndex, 10);
+                    if (answer && charIndex < answer.length) {
+                        input.value += answer.charAt(charIndex);
+                        charIndex++;
+                        input.dataset.charIndex = String(charIndex);
+                        if (input.value.replaceAll(" ", "") === answer.replaceAll(" ", "")) {
+                            input.style.color = 'yellow';
+                            speakText(input.value, true);
+                        }
+                    }
+                } else if (event.key === 'F4') {
+                    container.querySelectorAll('input').forEach(el => {
+                        if (el.id === "inpInterval" || el.id === "useTTS") return;
+                        el.value = el.dataset.answer.substring(0, initialInputLength);
+                    });
+                } else if (event.key === 'F3') {
+                    input.blur();
+                } else if (event.key === 'F2') {
+                    input.value = answer;
+                    input.dataset.charIndex = String(answer.length);
+                    input.style.color = 'yellow';
+                } else if (event.key === 'F6') {
+                    container.querySelectorAll('input').forEach(el => {
+                        if (el.id === "inpInterval" || el.id === "useTTS") return;
+                        el.value = el.dataset.answer;
+                        el.dataset.charIndex = String(el.dataset.answer.length);
+                        el.style.color = 'yellow';
+                    });
+                }
+            });
+
+            // 兜底：SVG foreignObject 里的 input 常收不到点击，绑到所属节点 <g> 上
+            const g = input.closest('g');
+            if (g && !g.dataset.gBound) {
+                g.dataset.gBound = '1';
+                g.style.cursor = 'pointer';
+                g.addEventListener('click', (event) => {
+                    if (event.target === input) return;
+                    if (event.target && event.target.tagName === 'INPUT') return;
+                    const tabContent = input.closest('.tab-content');
+                    if (tabContent) {
+                        clearTabNotification(tabContent.dataset.tabId);
+                    }
+                    if (input.dataset.timerId) {
+                        stopTimerForInput(input, false);
+                        return;
+                    }
+                    input.value = answer;
+                    input.dataset.charIndex = String(answer.length);
+                    input.style.color = 'yellow';
+                    input.style.background = '#666';
+                });
+            }
+        });
+    }
+
+    // 给某个 Tab 里所有 input 启动倒计时
+    function startTimerForAllInputs(tabId, minutes) {
+        const tabContent = document.getElementById(`tab-content-${tabId}`);
+        if (!tabContent) return;
+        tabContent.querySelectorAll('input').forEach(input => {
+            startTimerForInput(input, minutes);
+        });
+    }
+
+    // ---------- 帮助弹窗（Alt+1） ----------
+    const helpOverlay = document.getElementById('helpOverlay');
+    const helpClose = document.getElementById('helpClose');
+    const helpBtn = document.getElementById('helpBtn');
+
+    // force 不传时 = 切换；传 true/false = 强制打开/关闭
+    function toggleHelp(force) {
+        const show = (force === undefined) ? !helpOverlay.classList.contains('show') : !!force;
+        helpOverlay.classList.toggle('show', show);
+        document.body.style.overflow = show ? 'hidden' : '';
+        if (show) {
+            helpClose.focus();
+        } else if (document.activeElement === helpClose) {
+            helpClose.blur();
+        }
+    }
+
+    helpClose.addEventListener('click', () => toggleHelp(false));
+    helpOverlay.addEventListener('click', (e) => {
+        if (e.target === helpOverlay) toggleHelp(false);   // 点遮罩关闭
+    });
+
+    // 快捷键：开关帮助。
+    // 实测（Chrome/中文输入法环境）：Alt+1 的 keydown 根本不会派发到页面，
+    // 浏览器/输入法在派发之前就把这个组合吃掉了，preventDefault 没用。
+    // 所以这里做三层保险：
+    //   1) keydown：Alt+1 / Alt+Shift+1 / AltGr+1 / 单独的 ?
+    //   2) keyup 兜底：keydown 被吞掉时，keyup 有时还会送到页面
+    //   3) 右上角常驻的 ? 按钮
+    // 焦点在输入框里时也应该能打开（这些组合在输入框里不产生字符）。
+    let helpComboHandled = false;
+
+    function handleHelpKey(e, phase) {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        const altGraph = !!(e.getModifierState && e.getModifierState('AltGraph'));
+        const isOne = e.code === 'Digit1' || e.code === 'Numpad1'
+            || e.key === '1' || e.key === '!' || e.key === '！';
+        // altGraph 本身就带着 ctrlKey（AltGr = Ctrl+Alt），所以要放行
+        const altCombo = (e.altKey || altGraph) && (!e.ctrlKey || altGraph);
+        const isQuestion = (e.key === '?' || e.key === '？')
+            && tag !== 'input' && tag !== 'textarea';
+
+        if (phase === 'keydown') {
+            helpComboHandled = false;
+            if (e.repeat) return;
+
+            if (isOne && altCombo) {
+                helpComboHandled = true;
+                e.preventDefault();
+                toggleHelp();
+                return;
+            }
+            if (isQuestion) {
+                helpComboHandled = true;
+                e.preventDefault();
+                toggleHelp();
+                return;
+            }
+            if (e.key === 'Escape' && helpOverlay.classList.contains('show')) {
+                helpComboHandled = true;
+                e.preventDefault();
+                toggleHelp(false);
+            }
+            return;
+        }
+
+        // keyup 兜底：keydown 被浏览器/输入法吃掉时，keyup 有时还能收到
+        if (helpComboHandled) return;
+        if (isOne && altCombo) {
+            helpComboHandled = true;
+            toggleHelp();
+            return;
+        }
+        if (isQuestion) {
+            helpComboHandled = true;
+            toggleHelp();
+        }
+    }
+
+    document.addEventListener('keydown', (e) => handleHelpKey(e, 'keydown'));
+    document.addEventListener('keyup', (e) => handleHelpKey(e, 'keyup'));
+
+    helpBtn.addEventListener('click', () => toggleHelp());
+
+    // ---------- 粘贴 ----------
+    function setSource(tabId, text) {
+        tabSources[tabId] = text;
+        document.getElementById('source-text').textContent = text;
+
+        const hint = document.getElementById(`paste-hint-${tabId}`);
+        const hintEl = hint || document.querySelector(`#tab-content-${tabId} .paste-hint`);
+        if (hintEl) hintEl.style.display = 'none';
+
+        return renderFlow(tabId);
+    }
+
+    // 监听全局 Ctrl+V 粘贴事件
+    document.addEventListener('keydown', async (e) => {
+        // Skip if user is typing in an input field
+        const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+        if (activeTag === 'input' || activeTag === 'textarea') {
+            return;
+        }
+
+        if (e.ctrlKey && e.key === 'v') {
+            e.preventDefault();
+
+            if (!activeTabId) return;
+
+            try {
+                const clipboardText = await navigator.clipboard.readText();
+                if (clipboardText.trim()) {
+                    await setSource(activeTabId, clipboardText.trim());
+                } else {
+                    alert('剪贴板为空，请复制内容后再粘贴！');
+                }
+            } catch (err) {
+                console.error('读取剪贴板失败:', err);
+                alert('无法访问剪贴板，请确保浏览器权限已开启！');
+            }
+        }
+    });
+
+    // Initialize with one tab
+    addNewTab();
+</script>
+</body>
+</html>
