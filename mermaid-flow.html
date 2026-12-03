@@ -762,6 +762,12 @@
         return !!ch && /[一-鿿㐀-䶿]|[\ud800-\udbff][\udc00-\udfff]/.test(ch);
     }
 
+    // 去掉答案开头的 '-'（如 "-when" 实际要填的是 "when"）
+    function answerTarget(a) {
+        a = a || '';
+        return a.charAt(0) === '-' ? a.substring(1) : a;
+    }
+
     function bindInputs(container, tabId) {
         let initialInputLength = 0;
         container.querySelectorAll('input').forEach((input, index) => {
@@ -772,19 +778,31 @@
             const answer = (input.getAttribute('data-answer') || '').trim();
             input.setAttribute('data-answer', answer);
 
-            // placeholder 只显示答案的第一个字符作为提示；
-            // 第一个字符是汉字时不提示（汉字当提示没什么意义，反而占地方）
-            const firstChar = answer.charAt(0);
-            input.placeholder = (answer && !isChineseChar(firstChar)) ? firstChar : '';
+            // 答案以 '-' 开头时，真正要填的是去掉 '-' 的部分
+            const target = answerTarget(answer);
+
+            // placeholder = 首字符提示（或 '-'）+ 汉字个数
+            //   第一个字符是汉字时不提示（汉字当提示没什么意义，反而占地方）
+            //   汉字个数为 0 时不追加（"答案" 的 placeholder 是 "2"）
+            const firstChar = target.charAt(0);
+            let ph;
+            if (answer.charAt(0) === '-') {
+                ph = '-';
+            } else {
+                ph = (answer && !isChineseChar(firstChar)) ? firstChar : '';
+            }
+            const phHanzi = countChineseCharacters(target);
+            if (phHanzi > 0) ph += String(phHanzi);
+            input.placeholder = ph;
 
             initialInputLength = input.dataset.len || 0;
             input.dataset.charIndex = "0";
             input.dataset.wordIndex = "0";
-            input.value = answer.substring(0, initialInputLength);
+            input.value = target.substring(0, initialInputLength);
             input.dataset.charIndex = String(input.value.length);
 
-            const hanzi = countChineseCharacters(answer);
-            const length = answer.length;
+            const hanzi = countChineseCharacters(target);
+            const length = target.length;
             let width;
             let maxWidth;
             if (hanzi > 2) {
@@ -804,7 +822,7 @@
 
             // 监听输入事件
             input.addEventListener('input', () => {
-                const targetString = answer.toLowerCase();
+                const targetString = target.toLowerCase();
                 const userInput = input.value.toLowerCase();
                 input.dataset.charIndex = String(userInput.length);
 
@@ -870,8 +888,9 @@
                     // Shift: 显示本图所有答案
                     container.querySelectorAll('input').forEach(el => {
                         if (el.id === "inpInterval" || el.id === "useTTS") return;
-                        el.value = el.dataset.answer;
-                        el.dataset.charIndex = String(el.dataset.answer.length);
+                        const t = answerTarget(el.getAttribute('data-answer') || '');
+                        el.value = t;
+                        el.dataset.charIndex = String(t.length);
                         el.style.color = 'yellow';
                         el.style.background = '#666';
                     });
@@ -887,8 +906,8 @@
                     input.style.background = "lightgrey";
                 } else {
                     // 普通点击：显示完整答案
-                    input.value = answer;
-                    input.dataset.charIndex = String(answer.length);
+                    input.value = target;
+                    input.dataset.charIndex = String(target.length);
                     input.style.color = 'yellow';
                     input.style.background = '#666';
                 }
@@ -900,11 +919,11 @@
                 if (event.key === '`') {
                     event.preventDefault();
                     let charIndex = parseInt(input.dataset.charIndex, 10);
-                    if (answer && charIndex < answer.length) {
-                        input.value += answer.charAt(charIndex);
+                    if (target && charIndex < target.length) {
+                        input.value += target.charAt(charIndex);
                         charIndex++;
                         input.dataset.charIndex = String(charIndex);
-                        if (input.value.replaceAll(" ", "") === answer.replaceAll(" ", "")) {
+                        if (input.value.replaceAll(" ", "") === target.replaceAll(" ", "")) {
                             input.style.color = 'yellow';
                             speakText(input.value, true);
                         }
@@ -912,19 +931,20 @@
                 } else if (event.key === 'F4') {
                     container.querySelectorAll('input').forEach(el => {
                         if (el.id === "inpInterval" || el.id === "useTTS") return;
-                        el.value = el.dataset.answer.substring(0, initialInputLength);
+                        el.value = answerTarget(el.getAttribute('data-answer') || '').substring(0, initialInputLength);
                     });
                 } else if (event.key === 'F3') {
                     input.blur();
                 } else if (event.key === 'F2') {
-                    input.value = answer;
-                    input.dataset.charIndex = String(answer.length);
+                    input.value = target;
+                    input.dataset.charIndex = String(target.length);
                     input.style.color = 'yellow';
                 } else if (event.key === 'F6') {
                     container.querySelectorAll('input').forEach(el => {
                         if (el.id === "inpInterval" || el.id === "useTTS") return;
-                        el.value = el.dataset.answer;
-                        el.dataset.charIndex = String(el.dataset.answer.length);
+                        const t = answerTarget(el.getAttribute('data-answer') || '');
+                        el.value = t;
+                        el.dataset.charIndex = String(t.length);
                         el.style.color = 'yellow';
                     });
                 }
@@ -946,8 +966,8 @@
                         stopTimerForInput(input, false);
                         return;
                     }
-                    input.value = answer;
-                    input.dataset.charIndex = String(answer.length);
+                    input.value = target;
+                    input.dataset.charIndex = String(target.length);
                     input.style.color = 'yellow';
                     input.style.background = '#666';
                 });
