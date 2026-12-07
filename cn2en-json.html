@@ -193,6 +193,23 @@
             height: 16px;
             margin: 0;
         }
+        /* 音频缓存按钮:没收藏时灰着,生成好了变绿 */
+        .azure-cache-btn {
+            padding: 4px 10px;
+            font-size: 13px;
+            background: #2c2c2c;
+            color: #e0e0e0;
+            border: 1px solid #444;
+            border-radius: 4px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .azure-cache-btn:hover:not(:disabled) { background: #3a3a3a; }
+        .azure-cache-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .azure-cache-btn.generated {
+            color: #6ee7a8;
+            border-color: #2f6b4a;
+        }
         .speed-controls {
             position: fixed;
             top: 20px;
@@ -1330,6 +1347,8 @@
                 <div id="ttsControlsEn" class="tts-controls">
                     <select id="voiceSelectEn" class="voice-select"></select>
                     <label class="tts-toggle-label"><input type="checkbox" id="ttsToggleEn"> EN</label>
+                    <label class="tts-toggle-label" title="打开后英文角色列表改成 Azure 语音,英文朗读走 Azure"><input type="checkbox" id="azureToggle"> Azure</label>
+                    <button id="azureCacheBtn" class="azure-cache-btn" type="button" disabled>生成音频缓存</button>
                 </div>
                 <div id="modeControls" class="mode-controls">
                     <label class="mode-radio-label"><input type="radio" name="mode" value="1" checked> Mode 1</label>
@@ -1404,6 +1423,9 @@
                     <li><kbd>Alt+S</kbd></li><li>分句跟读模式下循环朗读选中分句</li>
                     <li>单句 / 连续 / 循环</li><li>单句:R 读一次后停;连续:R 读完一句后自动跳到下一句,末句后回第一句;循环:无限循环当前句 (Mode 3 旁)</li>
                     <li>随机</li><li>开启时每次朗读随机挑选一个英文语音 (循环 右侧)</li>
+                    <li><kbd>Azure</kbd></li><li>默认关。打开后英文角色列表改成 Azure 语音,英文朗读也走 Azure(中文那一路不变);音色列表从 Azure 拉取,拉过一次会存下来</li>
+                    <li>生成音频缓存</li><li>必须先收藏当前 JSON(F)才生效:按当前选的英文角色把整篇英文念一遍,音频和 JSON 一起存进数据库;已生成会显示"已生成",再点一次就按当前角色重新生成</li>
+                    <li>音频缓存</li><li>有缓存时念英文优先放缓存,当前选的角色(随机 / 对话角色)都不算数;某句英文改过之后那一句的缓存自动作废,改成实时念;语速滑块对缓存同样管用</li>
                     <li>离开即停</li><li>开启后切到别的标签页 / 窗口时自动停止朗读 (review pre 右侧)</li>
                     <li>念时藏中文</li><li>开启后朗读时自动把中文句子藏起来,读完自动放回来 (离开即停 右侧)</li>
                     <li><kbd>Alt+H</kbd></li><li>隐藏 / 显示中文句子</li>
@@ -2048,8 +2070,9 @@
     }
 
     const FAV_DB_NAME = 'cn2en-json-fav';
-    const FAV_DB_VERSION = 1;
+    const FAV_DB_VERSION = 2;   // 2:多了一个 ttsCache(英文音频缓存)
     const FAV_STORE = 'favorites';
+    const TTS_CACHE_STORE = 'ttsCache';
 
     function md5(str) {
         function rh(n) { let j, s = ''; for (j = 0; j <= 3; j++) s += ((n >> (j * 8 + 4)) & 0x0F).toString(16) + ((n >> (j * 8)) & 0x0F).toString(16); return s; }
@@ -2145,6 +2168,10 @@
                 if (!db.objectStoreNames.contains(FAV_STORE)) {
                     db.createObjectStore(FAV_STORE, { keyPath: 'id', autoIncrement: true });
                 }
+                if (!db.objectStoreNames.contains(TTS_CACHE_STORE)) {
+                    const cache = db.createObjectStore(TTS_CACHE_STORE, { keyPath: 'key' });
+                    cache.createIndex('favId', 'favId', { unique: false });
+                }
             };
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
@@ -2220,6 +2247,45 @@
             tx.onerror = () => resolve();
         });
     }
+
+    // === ttsCache 开始 ===
+    // 英文音频缓存,和收藏的 JSON 放在同一个数据库里(同一个 favId 挂在一起)。
+    // 每句一条:{ key: `${favId}:${index}`, favId, index, textHash, voice, audio(base64 mp3) }
+    // 另外有一条 meta 记录(key = `${favId}:meta`),记着这份缓存是用哪个角色生成的。
+    async function getTtsCacheByFav(favId) {
+        const db = await openFavDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(TTS_CACHE_STORE, 'readonly');
+            const req = tx.objectStore(TTS_CACHE_STORE).index('favId').getAll(IDBKeyRange.only(favId));
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function putTtsCache(record) {
+        const db = await openFavDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(TTS_CACHE_STORE, 'readwrite');
+            const req = tx.objectStore(TTS_CACHE_STORE).put(record);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function clearTtsCache(favId) {
+        const db = await openFavDb();
+        return new Promise((resolve) => {
+            const tx = db.transaction(TTS_CACHE_STORE, 'readwrite');
+            const store = tx.objectStore(TTS_CACHE_STORE);
+            const req = store.index('favId').getAllKeys(IDBKeyRange.only(favId));
+            req.onsuccess = () => {
+                (req.result || []).forEach(k => store.delete(k));
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+        });
+    }
+    // === ttsCache 结束 ===
 
     function getCurrentJson() {
         try {
@@ -2313,6 +2379,7 @@
             delBtn.textContent = '×';
             delBtn.addEventListener('click', async () => {
                 await deleteFavorite(fav.id);
+                await clearTtsCache(fav.id);   // 收藏没了,它那份音频缓存也一起删
                 if (currentFavName === fav.name) setFavStatus(null);
                 await refreshFavorites();
             });
@@ -2357,6 +2424,8 @@
     }
 
     function setFavStatus(fav) {
+        // 换了一篇(或没收藏了):内存里的音频缓存跟着换
+        syncAzureCacheForFav(fav ? fav.id : null);
         if (fav) {
             currentFavId = fav.id;
             currentFavName = fav.name;
@@ -2442,19 +2511,14 @@
         }
         const fav = valid[Math.floor(Math.random() * valid.length)];
         const text = fav.payload.map(e => e[1]).join('. ');
-        if (favPlayButton && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        if (favPlayButton && ttsBusy()) {
             window.speechSynthesis.cancel();
             favPlayButton.textContent = '播放';
             favPlayButton = null;
         }
-        const u = new SpeechSynthesisUtterance(text);
-        const enVoice = getCurrentEnVoice();
-        if (enVoice) u.voice = enVoice;
-        u.rate = enRate;
-        u.onend = () => {
+        speakEnText(text, getCurrentEnVoice(), enRate, null, () => {
             if (randomPlaying) playRandomFavNext();
-        };
-        window.speechSynthesis.speak(u);
+        });
     }
 
     function playSequentialFav() {
@@ -2488,19 +2552,14 @@
         const fav = sequentialQueue[sequentialIndex];
         sequentialIndex++;
         const text = fav.payload.map(e => e[1]).join('. ');
-        if (favPlayButton && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        if (favPlayButton && ttsBusy()) {
             window.speechSynthesis.cancel();
             favPlayButton.textContent = '播放';
             favPlayButton = null;
         }
-        const u = new SpeechSynthesisUtterance(text);
-        const enVoice = getCurrentEnVoice();
-        if (enVoice) u.voice = enVoice;
-        u.rate = enRate;
-        u.onend = () => {
+        speakEnText(text, getCurrentEnVoice(), enRate, null, () => {
             if (sequentialPlaying) playSequentialFavNext();
-        };
-        window.speechSynthesis.speak(u);
+        });
     }
 
     function getCurrentNote() {
@@ -4075,7 +4134,7 @@
         if (e.code === 'Space' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
             const tag = e.target.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-            if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+            if (ttsBusy()) {
                 e.preventDefault();
                 e.stopPropagation();
                 stopPlayback();
@@ -4452,32 +4511,33 @@
             selectedVoice = voicesCN[0] || null;
             if (selectedVoice) voiceSelect.value = selectedVoice.name;
         }
-        voicesEN = voices.filter(v => v.lang.startsWith("en-") && !/Mark|Zira|David/.test(v.name));
-        voiceSelectEn.innerHTML = voicesEN
-            .map(v => `<option value="${v.name}">${v.name}</option>`)
+        browserVoicesEN = voices.filter(v => v.lang.startsWith("en-") && !/Mark|Zira|David/.test(v.name));
+        populateEnVoices();
+    }
+
+    // 英文角色列表:Azure 开关打开就是 Azure 的音色,关着就是浏览器自带的。
+    // 两个下拉框(EN 选单 + 对话模式的第二个角色)都从这里取。
+    function populateEnVoices() {
+        const list = azureEnabled ? azureVoices : browserVoicesEN;
+        voicesEN = list;
+        const voiceKey = azureEnabled ? STORAGE_KEY_AZURE_VOICE_EN : STORAGE_KEY_VOICE_EN;
+        const roleKey = azureEnabled ? STORAGE_KEY_AZURE_DIALOGUE_ROLE : STORAGE_KEY_DIALOGUE_ROLE;
+        const label = v => v.azure ? `${v.name} (${v.displayName})` : v.name;
+        voiceSelectEn.innerHTML = list
+            .map(v => `<option value="${escapeHtml(v.name)}">${escapeHtml(label(v))}</option>`)
             .join("");
-        const savedEn = localStorage.getItem(STORAGE_KEY_VOICE_EN);
-        if (savedEn && voicesEN.find(v => v.name === savedEn)) {
-            voiceSelectEn.value = savedEn;
-            selectedVoiceEn = voicesEN.find(v => v.name === savedEn);
-        } else {
-            selectedVoiceEn = voicesEN[0] || null;
-            if (selectedVoiceEn) voiceSelectEn.value = selectedVoiceEn.name;
-        }
+        const savedEn = localStorage.getItem(voiceKey);
+        const enVoice = list.find(v => v.name === savedEn);
+        selectedVoiceEn = enVoice || list[0] || null;
+        if (selectedVoiceEn) voiceSelectEn.value = selectedVoiceEn.name;
         // 对话模式的第二个英文角色(开关右边的下拉框):只能用英文音色
         dialogueRoleSelect.innerHTML =
             '<optgroup label="英文角色">' +
-            voicesEN.map(v => `<option value="${v.name}">${v.name}</option>`).join("") +
+            list.map(v => `<option value="${escapeHtml(v.name)}">${escapeHtml(label(v))}</option>`).join("") +
             '</optgroup>';
-        const savedRole = localStorage.getItem(STORAGE_KEY_DIALOGUE_ROLE);
-        const roleVoice = voicesEN.find(v => v.name === savedRole);
-        if (roleVoice) {
-            dialogueRoleSelect.value = roleVoice.name;
-            dialogueVoice = roleVoice;
-        } else {
-            dialogueVoice = voicesEN[0] || null;
-            if (dialogueVoice) dialogueRoleSelect.value = dialogueVoice.name;
-        }
+        const savedRole = localStorage.getItem(roleKey);
+        dialogueVoice = list.find(v => v.name === savedRole) || list[0] || null;
+        if (dialogueVoice) dialogueRoleSelect.value = dialogueVoice.name;
     }
 
     // 编辑框里删干净了(浏览器会留个 <br>),标一下"空的",
@@ -4752,6 +4812,385 @@
     let dialogueMode = false;
     let dialogueVoice = null;    // 第二个英文角色(开关右边的下拉框里选的)
 
+    // === azureTts 开始 ===
+    // Azure 开关(默认关):打开后英文角色列表换成 Azure 语音,英文朗读也走 Azure;
+    // 关掉就还是浏览器自带的语音。中文那一路不受影响。
+    // 音频缓存:按当前英文角色把整篇 JSON 的英文念一遍,mp3 存进收藏数据库,
+    // 以后念英文优先放缓存,不再看当前选的角色。
+    const AZURE_KEY = '12ipSZUmuD44qesS8ge3FaCp2rZ5jcAavpN2udwyeHj75D3WKaHFJQQJ99ALACYeBjFXJ3w3AAAYACOG7jmK';
+    const AZURE_REGION = 'eastus';
+    const AZURE_VOICES_URL = `https://${AZURE_REGION}.tts.speech.microsoft.com/cognitiveservices/voices/list`;
+    const AZURE_SYNTH_URL = `https://${AZURE_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`;
+    const AZURE_OUTPUT_FORMAT = 'audio-24khz-96kbitrate-mono-mp3';
+    const STORAGE_KEY_AZURE_ENABLED = 'cn2en-json:azureEnabled';
+    const STORAGE_KEY_AZURE_VOICE_EN = 'cn2en-json:azureVoiceEn';
+    const STORAGE_KEY_AZURE_DIALOGUE_ROLE = 'cn2en-json:azureDialogueRole';
+    const STORAGE_KEY_AZURE_VOICES = 'cn2en-json:azureVoices';
+
+    const azureToggle = document.getElementById('azureToggle');
+    const azureCacheBtn = document.getElementById('azureCacheBtn');
+
+    let azureEnabled = false;
+    let browserVoicesEN = [];    // 浏览器自带的英文音色(Azure 关着时用)
+    let azureVoices = [];        // Azure 英文音色:{ name, lang, displayName, azure: true }
+    let azureVoicesPromise = null;
+    let azureCache = new Map();  // 当前这篇收藏的缓存:index → { textHash, voice, audio }
+    let azureCacheMeta = null;   // 这份缓存是用哪个角色生成的
+    let azureCacheSyncToken = 0;
+    let azureGenerating = false;
+
+    // 上次拉到的音色列表先顶着,下次打开不用等网络
+    try {
+        const cachedVoices = JSON.parse(localStorage.getItem(STORAGE_KEY_AZURE_VOICES) || '[]');
+        if (Array.isArray(cachedVoices)) azureVoices = cachedVoices;
+    } catch (e) {}
+
+    function escapeXml(text) {
+        return String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;');
+    }
+
+    function bytesToBase64(bytes) {
+        let bin = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return btoa(bin);
+    }
+
+    function base64ToBytes(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    }
+
+    // 送去合成的文本:HTML 标签念出来没意义,先去掉,空白收一收
+    function plainForTts(text) {
+        return String(text ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    // 拉 Azure 的英文音色列表(只拉一次,拉不到就用上次存的那份)
+    function ensureAzureVoices() {
+        if (azureVoices.length > 0 && !azureVoicesPromise) return Promise.resolve(azureVoices);
+        if (azureVoicesPromise) return azureVoicesPromise;
+        azureVoicesPromise = (async () => {
+            try {
+                const res = await fetch(AZURE_VOICES_URL, {
+                    headers: { 'Ocp-Apim-Subscription-Key': AZURE_KEY }
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const list = await res.json();
+                const en = (Array.isArray(list) ? list : [])
+                    .filter(v => v && typeof v.Locale === 'string' && v.Locale.toLowerCase().startsWith('en-'))
+                    .map(v => ({
+                        name: v.ShortName,
+                        lang: v.Locale,
+                        displayName: v.DisplayName || v.ShortName,
+                        gender: v.Gender || '',
+                        azure: true
+                    }))
+                    .filter(v => v.name);
+                if (en.length === 0) throw new Error('Azure 没有返回英文音色');
+                azureVoices = en;
+                try {
+                    localStorage.setItem(STORAGE_KEY_AZURE_VOICES, JSON.stringify(en));
+                } catch (e) {}
+            } catch (err) {
+                if (azureVoices.length === 0) throw err;   // 手头一份都没有,只能报错
+            } finally {
+                azureVoicesPromise = null;
+            }
+            return azureVoices;
+        })();
+        return azureVoicesPromise;
+    }
+
+    // Azure 合成一句,返回 mp3 字节
+    async function azureSynthesizeBytes(text, voice, signal) {
+        const plain = plainForTts(text);
+        if (!plain) throw new Error('没有可朗读的文本');
+        const ssml = `<speak version='1.0' xml:lang='${escapeXml(voice.lang || 'en-US')}'>` +
+            `<voice name='${escapeXml(voice.name)}'>${escapeXml(plain)}</voice></speak>`;
+        const res = await fetch(AZURE_SYNTH_URL, {
+            method: 'POST',
+            headers: {
+                'Ocp-Apim-Subscription-Key': AZURE_KEY,
+                'Content-Type': 'application/ssml+xml',
+                'X-Microsoft-OutputFormat': AZURE_OUTPUT_FORMAT
+            },
+            body: ssml,
+            signal
+        });
+        if (!res.ok) throw new Error(`Azure ${res.status}`);
+        return new Uint8Array(await res.arrayBuffer());
+    }
+
+    // --- 播放:缓存音频和 Azure 音频都走 <audio>,和浏览器 TTS 并排 ---
+
+    let azureAudio = null;
+    let azureAudioUrl = null;
+    let azureAbort = null;
+    let azurePlaying = false;   // 正在合成 / 正在播 —— 都算"正在念"
+    let azurePlayToken = 0;
+
+    function stopAzurePlayback() {
+        azurePlayToken++;
+        if (azureAbort) {
+            try { azureAbort.abort(); } catch (e) {}
+            azureAbort = null;
+        }
+        if (azureAudio) {
+            // 先摘掉回调再停:被停掉的那句不该再触发"念完接着念下一句"
+            azureAudio.onended = null;
+            azureAudio.onerror = null;
+            try { azureAudio.pause(); } catch (e) {}
+            azureAudio.removeAttribute('src');
+            azureAudio.load();
+            azureAudio = null;
+        }
+        if (azureAudioUrl) {
+            URL.revokeObjectURL(azureAudioUrl);
+            azureAudioUrl = null;
+        }
+        azurePlaying = false;
+    }
+
+    function playAudioBytes(bytes, rate, onend, onerror) {
+        stopAzurePlayback();
+        const token = azurePlayToken;
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+        const audio = new Audio(url);
+        azureAudio = audio;
+        azureAudioUrl = url;
+        azurePlaying = true;
+        audio.playbackRate = Math.min(Math.max(rate || 1, 0.1), 4);   // 语速滑块照样管用
+        const finish = (err) => {
+            if (token !== azurePlayToken) return;
+            azurePlaying = false;
+            if (azureAudio === audio) {
+                azureAudio = null;
+                URL.revokeObjectURL(url);
+                azureAudioUrl = null;
+            }
+            if (err) { if (onerror) onerror(err); }
+            else if (onend) onend();
+        };
+        audio.onended = () => finish(null);
+        audio.onerror = () => finish(new Error('音频播放失败'));
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') p.catch(err => finish(err));
+    }
+
+    // 实时走 Azure 念一句(没缓存的时候)
+    async function azureSpeak(text, voice, rate, onend, onerror) {
+        stopAzurePlayback();
+        const token = azurePlayToken;
+        const ctrl = new AbortController();
+        azureAbort = ctrl;
+        azurePlaying = true;   // 合成中就算"正在念",不然连续模式会叠着发好几条请求
+        try {
+            const bytes = await azureSynthesizeBytes(text, voice, ctrl.signal);
+            if (token !== azurePlayToken) return;   // 等合成的时候被停了
+            azureAbort = null;
+            playAudioBytes(bytes, rate, onend, onerror);
+        } catch (err) {
+            if (token !== azurePlayToken) return;
+            azurePlaying = false;
+            azureAbort = null;
+            showError(`Azure 朗读失败: ${err.message || err}`);
+            if (onerror) onerror(err);
+        }
+    }
+
+    function ttsBusy() {
+        return azurePlaying || window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    }
+
+    // 页面里几十处停朗读都是直接 window.speechSynthesis.cancel(),
+    // 这里包一层:停浏览器 TTS 的同时把 Azure / 缓存音频也停掉
+    (function patchSpeechCancel() {
+        const synth = window.speechSynthesis;
+        if (!synth || typeof synth.cancel !== 'function') return;
+        const orig = synth.cancel.bind(synth);
+        synth.cancel = function () {
+            stopAzurePlayback();
+            return orig();
+        };
+    })();
+
+    // 念一句英文:有缓存直接放缓存(不看当前选的角色),开了 Azure 走 Azure,否则浏览器 TTS
+    function speakEnText(content, voice, rate, cached, onend, onerror) {
+        if (cached && cached.audio) {
+            playAudioBytes(base64ToBytes(cached.audio), rate, onend, onerror);
+            return;
+        }
+        if (voice && voice.azure) {
+            if (!azureEnabled) return;   // Azure 开着才会选到 Azure 音色,保险起见
+            azureSpeak(content, voice, rate, onend, onerror);
+            return;
+        }
+        const u = new SpeechSynthesisUtterance(content);
+        if (voice) u.voice = voice;
+        u.rate = rate;
+        if (onend) u.onend = onend;
+        if (onerror) {
+            u.onerror = (ev) => {
+                // 被 cancel 掉的那句浏览器会报 interrupted / canceled,那不是真出错,
+                // 别让它把正在跑的连续 / 循环连锁打断
+                if (ev && (ev.error === 'interrupted' || ev.error === 'canceled')) return;
+                onerror(ev);
+            };
+        }
+        window.speechSynthesis.speak(u);
+    }
+
+    // 这一句有没有能用的缓存:句子改过了(textHash 对不上)就当没有
+    function getCachedEnAudio(index, text) {
+        if (!currentFavId || azureCache.size === 0) return null;
+        const rec = azureCache.get(index);
+        if (!rec || !rec.audio) return null;
+        if (rec.textHash !== md5(String(text ?? ''))) return null;
+        return rec;
+    }
+
+    // 当前收藏换了:把它的音频缓存读进内存
+    async function syncAzureCacheForFav(favId) {
+        const token = ++azureCacheSyncToken;
+        azureCache = new Map();
+        azureCacheMeta = null;
+        if (!favId || azureGenerating) {
+            updateAzureCacheBtn();
+            return;
+        }
+        try {
+            const records = await getTtsCacheByFav(favId);
+            if (token !== azureCacheSyncToken) return;   // 期间又换了一篇
+            const map = new Map();
+            records.forEach(r => {
+                if (r.meta) { azureCacheMeta = r; return; }
+                map.set(r.index, r);
+            });
+            azureCache = map;
+        } catch (err) {
+            console.error('[azure] 读取音频缓存失败:', err);
+        }
+        updateAzureCacheBtn();
+    }
+
+    function updateAzureCacheBtn() {
+        if (!azureCacheBtn) return;
+        azureCacheBtn.classList.toggle('generated', !!azureCacheMeta && !azureGenerating);
+        if (azureGenerating) {
+            azureCacheBtn.disabled = true;
+            return;   // 生成中,文字由 generateAzureCache 自己写进度
+        }
+        if (!currentFavId || !Array.isArray(entries) || entries.length === 0) {
+            azureCacheBtn.disabled = true;
+            azureCacheBtn.textContent = '生成音频缓存';
+            azureCacheBtn.title = '先收藏当前 JSON(F)才能生成音频缓存';
+            return;
+        }
+        azureCacheBtn.disabled = false;
+        if (azureCacheMeta) {
+            azureCacheBtn.textContent = '已生成';
+            azureCacheBtn.title = `已用「${azureCacheMeta.voice}」生成过;再点一次,按当前角色重新生成`;
+        } else {
+            azureCacheBtn.textContent = '生成音频缓存';
+            azureCacheBtn.title = '按当前英文角色把整篇英文念一遍,音频和 JSON 一起存进数据库';
+        }
+    }
+
+    // 生成 / 重新生成音频缓存。必须先收藏当前 JSON —— 缓存是挂在收藏上的。
+    async function generateAzureCache() {
+        if (azureGenerating) return;
+        if (!currentFavId) {
+            showError('请先收藏当前 JSON(F),再生成音频缓存');
+            return;
+        }
+        if (!Array.isArray(entries) || entries.length === 0) {
+            showError('当前没有 JSON 数据');
+            return;
+        }
+        if (!azureEnabled) {
+            showError('请先打开 Azure 开关,缓存要用 Azure 语音生成');
+            return;
+        }
+        const voice = selectedVoiceEn;   // 当前角色:下拉框里选的那个(随机开关不算)
+        if (!voice || !voice.azure) {
+            showError('请先选一个 Azure 英文角色');
+            return;
+        }
+        const favId = currentFavId;
+        const total = entries.length;
+        azureGenerating = true;
+        azureCache = new Map();     // 旧的缓存马上就没了,内存里也别再留着
+        azureCacheMeta = null;
+        azureCacheBtn.disabled = true;
+        azureCacheBtn.classList.remove('generated');
+        try {
+            await clearTtsCache(favId);   // 重新生成:旧的先清掉,免得句子删了还留着音频
+            const map = new Map();
+            for (let i = 0; i < total; i++) {
+                azureCacheBtn.textContent = `生成中 ${i + 1}/${total}`;
+                const text = entries[i] ? entries[i][1] : '';
+                if (!text || !plainForTts(text)) continue;
+                const bytes = await azureSynthesizeBytes(text, voice);
+                const record = {
+                    key: `${favId}:${i}`,
+                    favId,
+                    index: i,
+                    textHash: md5(String(text)),
+                    voice: voice.name,
+                    audio: bytesToBase64(bytes),
+                    createdAt: Date.now()
+                };
+                await putTtsCache(record);
+                map.set(i, record);
+            }
+            const meta = {
+                key: `${favId}:meta`,
+                favId,
+                meta: true,
+                voice: voice.name,
+                count: map.size,
+                createdAt: Date.now()
+            };
+            await putTtsCache(meta);
+            azureCache = map;
+            azureCacheMeta = meta;
+        } catch (err) {
+            showError(`生成音频缓存失败: ${err.message || err}`);
+        } finally {
+            azureGenerating = false;
+            // 失败了就别装成"已生成":回数据库看一眼到底有没有
+            if (!azureCacheMeta) await syncAzureCacheForFav(currentFavId);
+            else updateAzureCacheBtn();
+        }
+    }
+
+    azureToggle.addEventListener('change', async () => {
+        azureEnabled = azureToggle.checked;
+        localStorage.setItem(STORAGE_KEY_AZURE_ENABLED, String(azureEnabled));
+        if (azureEnabled) {
+            try {
+                await ensureAzureVoices();
+            } catch (err) {
+                showError(`获取 Azure 语音列表失败: ${err.message || err}`);
+            }
+        }
+        populateEnVoices();
+        updateAzureCacheBtn();
+    });
+
+    azureCacheBtn.addEventListener('click', generateAzureCache);
+    // === azureTts 结束 ===
+
 
     function saveState() {
         localStorage.setItem(STORAGE_KEY_DATA, JSON.stringify(entries));
@@ -4805,7 +5244,7 @@
         const check = () => {
             if (!cnHiddenByTts) return;
             if (chainRunning) return;
-            if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+            if (ttsBusy()) {
                 if (++tries < 8) setTimeout(check, 250);
                 return;
             }
@@ -4840,37 +5279,42 @@
     }
 
     function speakEn(force, text, mode) {
+        if (!Array.isArray(entries) || entries.length === 0) return;
+        const wholeEntry = text === undefined;   // 整句(不是选区 / 分句)才查缓存
         let voice = getCurrentEnVoice();
-        let content = text ?? entries[currentIndex][1];
+        let content = wholeEntry ? entries[currentIndex][1] : text;
         let cn = false;
-        if (dialogueMode && !text) {
+        if (dialogueMode && wholeEntry) {
             // 对话模式:这一句由角色来说 —— 说什么语言、用什么音色都由角色定
             const line = dialogueLineFor(currentIndex);
-            if (!line) return;
-            voice = line.voice;
-            content = line.content;
-            cn = line.cn;
+            if (line) {
+                voice = line.voice;
+                content = line.content;
+                cn = line.cn;
+            }
         }
-        if (!voice) return;
         // 对话模式不看 CN / EN 的 TTS 开关:每句都由自己的角色说出来
         if (!dialogueMode && !force && !ttsEnabledEn) return;
         if (!content) return;
+        // 有缓存就放缓存,当前选的角色(以及随机 / 对话角色)都不算数
+        const cached = (wholeEntry && !cn) ? getCachedEnAudio(currentIndex, entries[currentIndex][1]) : null;
+        if (!cached && !voice) return;
         hideCnForTts();
         // 记住这次发声属于哪一轮:只有真按了停止(空格 / R / 4-7)令牌才会变,
         // 所以别处顺带调来的 speakEn 不会把这条连锁误杀掉
         const token = stopToken;
         // 只在真的有东西在念 / 排队时才 cancel:
         // 取消之后紧接着 speak,Chrome 有可能把新的一句一起带走,表现就是"只播一遍"
-        const wasSpeaking = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+        const wasSpeaking = ttsBusy();
         if (wasSpeaking) window.speechSynthesis.cancel();
         const needDelay = wasSpeaking || cancelJustNow;   // 刚 cancel 过,新的一句慢一点再念
         cancelJustNow = false;
-        const utterance = new SpeechSynthesisUtterance(content);
-        utterance.voice = voice;
-        utterance.rate = cn ? cnRate : enRate;
+        const rate = cn ? cnRate : enRate;
+        let onEnd;
+        const onError = () => { chainRunning = false; maybeRestoreCn(); };
         if (mode === 'continuous') {
             chainRunning = true;
-            utterance.onend = () => {
+            onEnd = () => {
                 if (token !== stopToken) return;   // 已经被停掉了
                 maybeRestoreCn();                    // 连锁接着念的话这里不会真放回来
                 if (playMode !== 'continuous') { chainRunning = false; maybeRestoreCn(); return; }
@@ -4887,7 +5331,7 @@
             };
         } else if (mode === 'loop' || mode === 'infinite') {
             chainRunning = true;
-            utterance.onend = () => {
+            onEnd = () => {
                 if (token !== stopToken) return;   // 已经被停掉了
                 maybeRestoreCn();
                 if (playMode !== 'loop' && playMode !== 'infinite') { chainRunning = false; maybeRestoreCn(); return; }
@@ -4914,16 +5358,16 @@
             };
         } else {
             // 就念这一遍,念完把中文放回来
-            utterance.onend = () => maybeRestoreCn();
+            onEnd = () => maybeRestoreCn();
         }
         if (needDelay) {
             // 推迟一拍再念,和"先按空格再按 5"的节奏完全一致
             setTimeout(() => {
                 if (token !== stopToken) return;   // 这期间被停了,就不念了
-                window.speechSynthesis.speak(utterance);
+                speakEnText(content, voice, rate, cached, onEnd, onError);
             }, 50);
         } else {
-            window.speechSynthesis.speak(utterance);
+            speakEnText(content, voice, rate, cached, onEnd, onError);
         }
     }
 
@@ -4946,12 +5390,7 @@
         if (!text) return;
         window.speechSynthesis.cancel();
         hideCnForTts();
-        const utterance = new SpeechSynthesisUtterance(text);
-        const enVoice = getCurrentEnVoice();
-        if (enVoice) utterance.voice = enVoice;
-        utterance.rate = enRate;
-        utterance.onend = () => maybeRestoreCn();
-        window.speechSynthesis.speak(utterance);
+        speakEnText(text, getCurrentEnVoice(), enRate, null, () => maybeRestoreCn(), () => maybeRestoreCn());
     }
 
     let loopReadActive = false;
@@ -4970,20 +5409,21 @@
         hideCnForTts();
         const speak = () => {
             if (!loopReadActive) return;
-            const u = new SpeechSynthesisUtterance(text);
-            const enVoice = getCurrentEnVoice();
-            if (enVoice) u.voice = enVoice;
-            u.rate = enRate;
-            u.onend = () => {
-                if (loopReadActive && loopReadTextCurrent === text) speak();
-            };
-            u.onerror = () => {
-                if (loopReadTextCurrent === text) {
-                    loopReadActive = false;
-                    restoreCn();   // 出错了,中文放回来
+            speakEnText(
+                text,
+                getCurrentEnVoice(),
+                enRate,
+                null,
+                () => {
+                    if (loopReadActive && loopReadTextCurrent === text) speak();
+                },
+                () => {
+                    if (loopReadTextCurrent === text) {
+                        loopReadActive = false;
+                        restoreCn();   // 出错了,中文放回来
+                    }
                 }
-            };
-            window.speechSynthesis.speak(u);
+            );
         };
         speak();
     }
@@ -5055,12 +5495,8 @@
             stopLoopRead();
             window.speechSynthesis.cancel();
             hideCnForTts();
-            const u = new SpeechSynthesisUtterance(chunk.text);
-            const enVoice = getCurrentEnVoice();
-            if (enVoice) u.voice = enVoice;
-            u.rate = enRate;
-            u.onend = () => maybeRestoreCn();   // 这一小段念完,中文放回来
-            window.speechSynthesis.speak(u);
+            // 这一小段念完,中文放回来
+            speakEnText(chunk.text, getCurrentEnVoice(), enRate, null, () => maybeRestoreCn(), () => maybeRestoreCn());
         }
         lastFollowAlongChunk = chunk;
         lastFollowAlongText = originalText;
@@ -5080,12 +5516,7 @@
             stopLoopRead();
             window.speechSynthesis.cancel();
             hideCnForTts();
-            const u = new SpeechSynthesisUtterance(lastFollowAlongChunk.text);
-            const enVoice = getCurrentEnVoice();
-            if (enVoice) u.voice = enVoice;
-            u.rate = enRate;
-            u.onend = () => maybeRestoreCn();
-            window.speechSynthesis.speak(u);
+            speakEnText(lastFollowAlongChunk.text, getCurrentEnVoice(), enRate, null, () => maybeRestoreCn(), () => maybeRestoreCn());
         }
     }
 
@@ -5095,14 +5526,14 @@
     let sequentialIndex = 0;
     let sequentialQueue = [];
     function toggleFavPlay(btn, fav) {
-        const isPlayingThis = favPlayButton === btn && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
+        const isPlayingThis = favPlayButton === btn && ttsBusy();
         if (isPlayingThis) {
             window.speechSynthesis.cancel();
             btn.textContent = '播放';
             favPlayButton = null;
             return;
         }
-        if (favPlayButton && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        if (favPlayButton && ttsBusy()) {
             window.speechSynthesis.cancel();
             favPlayButton.textContent = '播放';
             favPlayButton = null;
@@ -5110,19 +5541,14 @@
         const payload = Array.isArray(fav.payload) ? fav.payload : [];
         const text = payload.map(e => e[1]).join('. ');
         if (!text) return;
-        const u = new SpeechSynthesisUtterance(text);
-        const enVoice = getCurrentEnVoice();
-        if (enVoice) u.voice = enVoice;
-        u.rate = enRate;
-        u.onend = () => {
+        favPlayButton = btn;
+        btn.textContent = '停止';
+        speakEnText(text, getCurrentEnVoice(), enRate, null, () => {
             if (favPlayButton === btn) {
                 btn.textContent = '播放';
                 favPlayButton = null;
             }
-        };
-        favPlayButton = btn;
-        btn.textContent = '停止';
-        window.speechSynthesis.speak(u);
+        });
     }
 
     function extractJsonObjects(text) {
@@ -5721,7 +6147,7 @@
     voiceSelectEn.addEventListener('change', () => {
         selectedVoiceEn = voicesEN.find(v => v.name === voiceSelectEn.value) || null;
         if (selectedVoiceEn) {
-            localStorage.setItem(STORAGE_KEY_VOICE_EN, selectedVoiceEn.name);
+            localStorage.setItem(azureEnabled ? STORAGE_KEY_AZURE_VOICE_EN : STORAGE_KEY_VOICE_EN, selectedVoiceEn.name);
         }
     });
     ttsToggleEn.addEventListener('change', () => {
@@ -5805,7 +6231,7 @@
         const v = voicesEN.find(x => x.name === dialogueRoleSelect.value);
         if (v) {
             dialogueVoice = v;
-            localStorage.setItem(STORAGE_KEY_DIALOGUE_ROLE, v.name);
+            localStorage.setItem(azureEnabled ? STORAGE_KEY_AZURE_DIALOGUE_ROLE : STORAGE_KEY_DIALOGUE_ROLE, v.name);
         }
     });
     cnRateInput.addEventListener('input', () => {
@@ -5840,6 +6266,15 @@
         });
     });
     window.speechSynthesis.onvoiceschanged = populateVoices;
+    // Azure 开关默认关;上次开着的话先把 Azure 音色拉下来,再把英文角色下拉框换过去
+    azureEnabled = localStorage.getItem(STORAGE_KEY_AZURE_ENABLED) === 'true';
+    azureToggle.checked = azureEnabled;
+    if (azureEnabled) {
+        ensureAzureVoices()
+            .catch(err => showError(`获取 Azure 语音列表失败: ${err.message || err}`))
+            .then(() => populateEnVoices());
+    }
+    updateAzureCacheBtn();
 </script>
 </body>
 </html>
