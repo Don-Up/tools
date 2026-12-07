@@ -1425,7 +1425,7 @@
                     <li>随机</li><li>开启时每次朗读随机挑选一个英文语音 (循环 右侧)</li>
                     <li><kbd>Azure</kbd></li><li>默认关。打开后英文角色列表改成 Azure 语音,英文朗读也走 Azure(中文那一路不变);音色列表从 Azure 拉取,拉过一次会存下来</li>
                     <li>生成音频缓存</li><li>必须先收藏当前 JSON(F)才生效:按当前选的英文角色把整篇英文念一遍,音频和 JSON 一起存进数据库;已生成会显示"已生成",再点一次就按当前角色重新生成</li>
-                    <li>音频缓存</li><li>有缓存时念英文优先放缓存,当前选的角色(随机 / 对话角色)都不算数;某句英文改过之后那一句的缓存自动作废,改成实时念;语速滑块对缓存同样管用</li>
+                    <li>音频缓存</li><li>有缓存时念英文优先放缓存,当前选的角色(随机 / 对话角色)都不算数;某句英文改过之后那一句的缓存自动作废,改成实时念;语速滑块对缓存同样管用;缓存正在播时,改中文(Alt+点中文、Alt+2/3/4、Alt+J)、关 CN 开关、关收藏夹弹窗都不会打断它 —— 换句、R、空格、4-7 才停 / 换</li>
                     <li>离开即停</li><li>开启后切到别的标签页 / 窗口时自动停止朗读 (review pre 右侧)</li>
                     <li>念时藏中文</li><li>开启后朗读时自动把中文句子藏起来,读完自动放回来 (离开即停 右侧)</li>
                     <li><kbd>Alt+H</kbd></li><li>隐藏 / 显示中文句子</li>
@@ -1676,6 +1676,9 @@
     // 上一次加载(粘贴 / 收藏)的最后一句。第一句 → 第二句时用它来复习,
     // 因为当前这份的第一句前面没有句子可复习。没有上一篇就是 null。
     let prevLoadLastEntry = null;
+    // 缓存音频正在播的时候,同一句只是改了内容(加注释 / 删除线 / 小字 / 存 JSON)
+    // 不该把人家打断重念;换了新的一篇(replaceEntries)才照常开口。
+    let forceSpeakOnRender = false;
 
     // 换一批内容时调用:先把旧内容的最后一句记下来,再替换。
     // 只在"加载一份新内容"时调用 —— 就地编辑 JSON(saveJsonEdit)和
@@ -1687,6 +1690,7 @@
         }
         entries = next;
         cnSelectionMemo = null;   // 换了一份内容,之前选的那段没意义了
+        forceSpeakOnRender = true;   // 换了新的一篇:下一帧 render 要照常开口念
     }
 
     // 复习哪一句:当前这句的前一句;当前是第一句时改用"上一次加载的最后一句"
@@ -4107,7 +4111,7 @@
         stopToken++;   // 让当前这句的 onend 连锁失效
         chainRunning = false;
         restoreCn();   // 停了就把中文放回来
-        window.speechSynthesis.cancel();
+        stopAllSpeech();
         cancelJustNow = true;
     }
 
@@ -4358,7 +4362,8 @@
         if (cnEditing) return;
         const entry = entries[currentIndex];
         if (!entry) return;
-        stopPlayback();               // 别一边念一边改
+        // 别一边念一边改 —— 但缓存音频不打断:改的是中文,英文那句照播不误
+        if (!azurePlayingFromCache) stopPlayback();
         cnEditing = true;
         cnEditIndex = currentIndex;
         cnText.contentEditable = 'true';
@@ -4731,7 +4736,13 @@
         }
         renderNote();
         renderMiniEn();
-        speakCn();
+        // 缓存音频正在播、而且还是这一句(只是改了内容):别 cancel、别重念,让它播完
+        if (azurePlayingFromCache && !indexChanged && !forceSpeakOnRender) {
+            // 什么都不做
+        } else {
+            speakCn();
+        }
+        forceSpeakOnRender = false;
         if (bgImages.length > 0 && !applyOnlyBg()) pickRandomBg();
         postCnEnToChild();
     }
@@ -4937,6 +4948,7 @@
     let azureAudioUrl = null;
     let azureAbort = null;
     let azurePlaying = false;   // 正在合成 / 正在播 —— 都算"正在念"
+    let azurePlayingFromCache = false;   // 现在播的是缓存音频(不是实时合成的)
     let azurePlayToken = 0;
 
     function stopAzurePlayback() {
@@ -4959,9 +4971,10 @@
             azureAudioUrl = null;
         }
         azurePlaying = false;
+        azurePlayingFromCache = false;
     }
 
-    function playAudioBytes(bytes, rate, onend, onerror) {
+    function playAudioBytes(bytes, rate, onend, onerror, fromCache) {
         stopAzurePlayback();
         const token = azurePlayToken;
         const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
@@ -4969,10 +4982,12 @@
         azureAudio = audio;
         azureAudioUrl = url;
         azurePlaying = true;
+        azurePlayingFromCache = !!fromCache;
         audio.playbackRate = Math.min(Math.max(rate || 1, 0.1), 4);   // 语速滑块照样管用
         const finish = (err) => {
             if (token !== azurePlayToken) return;
             azurePlaying = false;
+            azurePlayingFromCache = false;
             if (azureAudio === audio) {
                 azureAudio = null;
                 URL.revokeObjectURL(url);
@@ -5012,22 +5027,18 @@
         return azurePlaying || window.speechSynthesis.speaking || window.speechSynthesis.pending;
     }
 
-    // 页面里几十处停朗读都是直接 window.speechSynthesis.cancel(),
-    // 这里包一层:停浏览器 TTS 的同时把 Azure / 缓存音频也停掉
-    (function patchSpeechCancel() {
-        const synth = window.speechSynthesis;
-        if (!synth || typeof synth.cancel !== 'function') return;
-        const orig = synth.cancel.bind(synth);
-        synth.cancel = function () {
-            stopAzurePlayback();
-            return orig();
-        };
-    })();
+    // 真要停的时候用这个:浏览器 TTS 和 Azure / 缓存音频一起停。
+    // 页面里那些"顺手"的 cancel(关 CN 开关、关收藏夹弹窗、读笔记…)只停浏览器 TTS,
+    // 不去打断正在放的缓存音频。
+    function stopAllSpeech() {
+        stopAzurePlayback();
+        window.speechSynthesis.cancel();
+    }
 
     // 念一句英文:有缓存直接放缓存(不看当前选的角色),开了 Azure 走 Azure,否则浏览器 TTS
     function speakEnText(content, voice, rate, cached, onend, onerror) {
         if (cached && cached.audio) {
-            playAudioBytes(base64ToBytes(cached.audio), rate, onend, onerror);
+            playAudioBytes(base64ToBytes(cached.audio), rate, onend, onerror, true);
             return;
         }
         if (voice && voice.azure) {
@@ -5261,7 +5272,7 @@
             return;
         }
         if (force || (ttsEnabled && selectedVoice)) {
-            window.speechSynthesis.cancel();
+            stopAllSpeech();
             hideCnForTts();
             const utterance = new SpeechSynthesisUtterance(entries[currentIndex][0]);
             utterance.voice = selectedVoice;
@@ -5306,7 +5317,7 @@
         // 只在真的有东西在念 / 排队时才 cancel:
         // 取消之后紧接着 speak,Chrome 有可能把新的一句一起带走,表现就是"只播一遍"
         const wasSpeaking = ttsBusy();
-        if (wasSpeaking) window.speechSynthesis.cancel();
+        if (wasSpeaking) stopAllSpeech();
         const needDelay = wasSpeaking || cancelJustNow;   // 刚 cancel 过,新的一句慢一点再念
         cancelJustNow = false;
         const rate = cn ? cnRate : enRate;
@@ -5388,7 +5399,7 @@
         if (!Array.isArray(entries) || entries.length === 0) return;
         const text = entries.map(e => e[1]).join('. ');
         if (!text) return;
-        window.speechSynthesis.cancel();
+        stopAllSpeech();
         hideCnForTts();
         speakEnText(text, getCurrentEnVoice(), enRate, null, () => maybeRestoreCn(), () => maybeRestoreCn());
     }
@@ -5398,12 +5409,12 @@
     function stopLoopRead() {
         loopReadActive = false;
         loopReadTextCurrent = '';
-        window.speechSynthesis.cancel();
+        stopAllSpeech();
         restoreCn();   // 循环停了,中文放回来
     }
     function loopReadText(text) {
         if (!text) return;
-        window.speechSynthesis.cancel();
+        stopAllSpeech();
         loopReadActive = true;
         loopReadTextCurrent = text;
         hideCnForTts();
@@ -5493,7 +5504,7 @@
         trySelectInEnText(chunk.start, chunk.end, originalText);
         if (chunk.text.trim()) {
             stopLoopRead();
-            window.speechSynthesis.cancel();
+            stopAllSpeech();
             hideCnForTts();
             // 这一小段念完,中文放回来
             speakEnText(chunk.text, getCurrentEnVoice(), enRate, null, () => maybeRestoreCn(), () => maybeRestoreCn());
@@ -5514,7 +5525,7 @@
         trySelectInEnText(lastFollowAlongChunk.start, lastFollowAlongChunk.end, lastFollowAlongText);
         if (lastFollowAlongChunk.text.trim()) {
             stopLoopRead();
-            window.speechSynthesis.cancel();
+            stopAllSpeech();
             hideCnForTts();
             speakEnText(lastFollowAlongChunk.text, getCurrentEnVoice(), enRate, null, () => maybeRestoreCn(), () => maybeRestoreCn());
         }
@@ -5528,7 +5539,7 @@
     function toggleFavPlay(btn, fav) {
         const isPlayingThis = favPlayButton === btn && ttsBusy();
         if (isPlayingThis) {
-            window.speechSynthesis.cancel();
+            stopAllSpeech();
             btn.textContent = '播放';
             favPlayButton = null;
             return;
@@ -6153,7 +6164,8 @@
     ttsToggleEn.addEventListener('change', () => {
         ttsEnabledEn = ttsToggleEn.checked;
         localStorage.setItem(STORAGE_KEY_TTS_EN, String(ttsEnabledEn));
-        if (!ttsEnabledEn) window.speechSynthesis.cancel();
+        // EN 关掉:英文这一路全停(缓存音频也算英文朗读)
+        if (!ttsEnabledEn) stopAllSpeech();
     });
     const playModeRadios = document.querySelectorAll('input[name="playMode"]');
     const savedPlayMode = localStorage.getItem(STORAGE_KEY_CONTINUOUS_FOLLOW);
