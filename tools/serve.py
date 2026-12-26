@@ -96,6 +96,17 @@ def list_files(root, extra_files=None, skip=()):
     return {"root": root.name, "entries": entries}
 
 
+# 文本类 MIME:响应里必须带上 charset,否则浏览器按本地默认编码解析
+# (中文系统的手机通常是 GBK),UTF-8 内容就变成乱码。
+# HTML 还有 <meta charset> 兜底,markdown / txt / json 没有这层保险,只能靠响应头。
+CHARSET_TYPES = {
+    "application/json",
+    "application/javascript",
+    "application/xml",
+    "image/svg+xml",
+}
+
+
 class CORSHandler(SimpleHTTPRequestHandler):
     """静态文件服务 + CORS 头 + 固定路径映射 + 文件列表接口。"""
 
@@ -105,7 +116,31 @@ class CORSHandler(SimpleHTTPRequestHandler):
         self.extra_files = dict(extra_files or {})
         super().__init__(*args, directory=directory, **kwargs)
 
+    def guess_type(self, path):
+        """在文本类响应上补 charset=utf-8。"""
+        ctype = super().guess_type(path)
+        bare = ctype.split(";")[0].strip().lower()
+        if bare.startswith("text/") or bare in CHARSET_TYPES:
+            return f"{bare}; charset=utf-8"
+        return ctype
+
+    def send_head(self):
+        # 文本类文件禁掉条件请求,永远回 200 + 带 charset 的完整响应。
+        #
+        # 为什么:Python 的 http.server 命中 If-Modified-Since 时只回 304 并且**不发
+        # Content-Type**(见 http/server.py 的 NOT_MODIFIED 分支)。浏览器收到 304 会
+        # 沿用本地缓存里那条响应头——如果那条是「加 charset 之前」缓存的,就没有 charset,
+        # 手机会按本地默认编码(GBK)解析 UTF-8 内容 → 乱码,而且清缓存前怎么刷新都修不好。
+        ctype = self.guess_type(self.translate_path(self.path)).split(";")[0].strip().lower()
+        self._text_response = ctype.startswith("text/") or ctype in CHARSET_TYPES
+        if self._text_response and "If-Modified-Since" in self.headers:
+            del self.headers["If-Modified-Since"]
+        return super().send_head()
+
     def end_headers(self):
+        if getattr(self, "_text_response", False):
+            # 文本内容带 charset,让客户端别把这份响应按本地编码缓存下来
+            self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")

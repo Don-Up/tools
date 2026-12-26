@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>域名浏览计时器</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>域名浏览计时器</h1>
+
+  <div class="section">
+    <div class="label">当前页面</div>
+    <div id="current" class="current">读取中…</div>
+  </div>
+
+  <div class="section">
+    <div class="label">今日累计</div>
+    <ul id="totals" class="list"></ul>
+    <button id="clear" class="reset">清空今日累计</button>
+  </div>
+
+  <div class="section">
+    <div class="label">统计的域名</div>
+    <p class="hint">每个域名可单独设置「超过 N 分钟自动关闭网页」，留空或 0 表示不限。</p>
+    <ul id="list" class="list"></ul>
+    <form id="add-form" class="add">
+      <input id="add-input" type="text" placeholder="例如 douyin.com">
+      <button type="submit">添加</button>
+    </form>
+    <button id="reset" class="reset">恢复默认（仅抖音）</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

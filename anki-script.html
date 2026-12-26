@@ -1,0 +1,518 @@
+<div id="front-content" style="margin-left:10%;margin-right:10%;">
+    <h2 style="text-align:center">{{Title}}{{Audio}}</h2>
+    <button id="btnCopyCode">Copy Code</button>
+    <button id="btnCopyHTML">Copy HTML</button>
+    <button id="btnCopyExplain">Copy Explain</button>
+    <button id="btnCopyExplain1">Copy Explain1</button>
+
+
+    <div style="font-size:14px;line-height:1.5" class="info">{{Info}}</div>
+    <div id="front" style="overflow-wrap: break-word;word-wrap: break-word;max-width: 100%;">{{Front}}</div>
+    <div id="read" style="display:none">{{Read}}</div>
+    <div style="margin-bottom:15px">{{Cards}}</div>
+    <div style="display:none;" id="prefix">{{Prefix}}</div>
+    <div style="display:none" id="desc">{{Desc}}</div>
+    <div style="display:none" id="desc1">{{Desc1}}</div>
+</div>
+
+<script>
+    document.getElementById("front").innerHTML = document.getElementById("front").innerHTML
+        .replaceAll("~~", "'>").replaceAll("~", "<input placeholder='")
+    var content = document.getElementById("front").innerHTML
+        .replace("<pre>", "").replace("</pre>", "")
+        .replace("<code>", "").replace("</code>", "")
+        .replace(/^[ \t]*\/\/.*$/gm, '')
+        .replaceAll("~", "")
+
+    document.getElementById("btnCopyExplain").addEventListener("click", () => {
+        let code = document.querySelector("code").innerHTML.replace(/<span[^>]*>/g, '')
+            .replaceAll("</span>", "")
+            .replace(/<input[^>]*placeholder="([^"]+)"[^>]*>/g, '$1').replace(/data[^>]*>/g, '')
+            .replaceAll("&lt;", "<").replaceAll("&gt;", "<").replaceAll("&amp;", "&")
+
+        let code1 = "```javascript\n"+code+"\n```\n"
+
+        let json = "```json\n"+document.getElementById("desc").textContent+"\n```"
+
+        copyToClipboard(code1 + json)
+    })
+
+    document.getElementById("btnCopyExplain1").addEventListener("click", () => {
+        let code = document.querySelector("code").innerHTML.replace(/<span[^>]*>/g, '')
+            .replaceAll("</span>", "")
+            .replace(/<input[^>]*placeholder="([^"]+)"[^>]*>/g, '$1').replace(/data[^>]*>/g, '')
+            .replaceAll("&lt;", "<").replaceAll("&gt;", "<").replaceAll("&amp;", "&")
+
+        let code1 = "```javascript\n"+code+"\n```\n"
+
+        let json = "```json\n"+document.getElementById("desc1").textContent+"\n```"
+
+        copyToClipboard(code1 + json)
+    })
+
+    function copyToClipboard(text) {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        try {
+            document.execCommand("copy");
+            console.log("Copied to clipboard");
+        } catch (err) {
+            console.error("Failed to copy:", err);
+        }
+        document.body.removeChild(textarea);
+    }
+
+    function info(){
+        const infoDiv = document.querySelector(".info")
+        const text = infoDiv.textContent
+        if(!text){
+            infoDiv.style.display = "none"
+        }
+    }
+
+    info()
+
+    document.getElementById("btnCopyCode").addEventListener("click", () => {
+        let copy = document.querySelector("code").innerHTML.replace(/<span[^>]*>/g, '')
+            .replaceAll("</span>", "")
+            .replace(/<input[^>]*placeholder="([^"]+)"[^>]*>/g, '$1').replace(/data[^>]*>/g, '')
+            .replaceAll("&lt;", "<").replaceAll("&gt;", "<").replaceAll("&amp;", "&")
+        copyToClipboard(copy)
+    })
+
+    document.getElementById("btnCopyHTML").addEventListener("click", () => {
+        copyToClipboard(content)
+    })
+
+    // 定义监听函数（必须保留引用，方便移除）
+    function onKeydown(event) {
+        if (event.key === 'F3') {
+            const comments = document.querySelectorAll(".comment");
+            comments.forEach(element => {
+                element.style.visibility =
+                    (element.style.visibility !== 'visible') ? 'visible' : 'hidden';
+            });
+        } else if(event.ctrlKey && event.key === "q") {
+            copyToClipboard(document.getElementById("prefix").textContent)
+        }
+    }
+
+    // 给当前卡片绑定事件
+    function bindKeyEvent() {
+        document.removeEventListener("keydown", onKeydown); // 先清理，避免重复绑定
+        document.addEventListener("keydown", onKeydown);
+    }
+
+    function observer() {
+        // 监听卡片 DOM 变化
+        new MutationObserver((mutations) => {
+            for (const mutation of mutations) {
+                if (mutation.type === "childList" && mutation.addedNodes.length > 0) {
+                    // 发现新卡片被插入
+                    bindKeyEvent();
+                }
+            }
+        }).observe(document.body, { childList: true, subtree: true }); // 监听整个 body 下的 DOM 变化
+    }
+
+    observer()
+
+    // 初始绑定一次
+    bindKeyEvent();
+</script>
+
+<script>
+    // 朗读指定文本
+    function speakText(text) {
+        if (!text) return;
+
+        // 停止当前播放（防止堆积）
+        window.speechSynthesis.cancel();
+
+        const filteredText = filterText(text);
+        const utterance = new SpeechSynthesisUtterance(filteredText);
+        utterance.rate = 1;
+
+        function findVoice() {
+            const voices = window.speechSynthesis.getVoices();
+            return voices.find(v =>
+                v.name === "Microsoft David - English (United States)" &&
+                v.lang === "en-US"
+            );
+        }
+
+        // 尝试找到指定语音
+        let voice = findVoice();
+        if (voice) {
+            utterance.voice = voice;
+            window.speechSynthesis.speak(utterance);
+        } else {
+            // 等待语音加载
+            window.speechSynthesis.onvoiceschanged = () => {
+                voice = findVoice();
+                utterance.voice = voice || null;
+                utterance.lang = voice ? voice.lang : "zh-CN";
+                window.speechSynthesis.speak(utterance);
+                // 移除监听器，防止多次触发
+                window.speechSynthesis.onvoiceschanged = null;
+            };
+        }
+    }
+
+    // 过滤文本函数
+    function filterText(text) {
+        // let filtered = text.split('。')[0];
+        // filtered = filtered.replace(/[\(\[\{〈《「『【].*?[\)\]\}〉》」』】]/g, '');
+        // return filtered.trim();
+        return text;
+    }
+
+    function setupTTS() {
+        // 获取文本内容
+        const front = document.querySelector("#read");
+        if (front) {
+            const title = front.innerText || front.textContent;
+            speakText(title);
+        }
+    }
+
+    // ✅ 保证每次显示新卡时都重新朗读
+    if (typeof ankiDeckObserverAttached === "undefined") {
+        document.addEventListener("anki-show", setupTTS);
+        window.ankiDeckObserverAttached = true;
+    }
+
+    // 立即执行一次（用于首张卡片）
+    setupTTS();
+
+    function highlight() {
+        const blocks = document.querySelectorAll('pre code');
+        if (!blocks) return;
+
+        blocks.forEach(block => {
+            let html = block.innerHTML;
+
+            // 1. 先保护 input 标签
+            const inputTags = [];
+            html = html.replace(/<input[^>]*>/g, (m) => {
+                inputTags.push(m);
+                return `__INPUT_${inputTags.length - 1}__`;
+            });
+
+            // 2. 保护代码块里原有的 HTML 标签（<br>、<span style="..."> 等），
+            //    否则标签属性里的双引号会被后面的字符串规则误伤
+            const htmlTags = [];
+            html = html.replace(/<\/?[a-zA-Z][^>]*>/g, (m) => {
+                htmlTags.push(m);
+                return `__TAG_${htmlTags.length - 1}__`;
+            });
+
+            const commentTags = [];
+
+            // 3. 保护 Python 多行注释/文档字符串 """ ... """ 与 ''' ... '''
+            //    必须在 // 和 # 之前处理，否则三引号里的内容会被当成行注释
+            html = html.replace(/("""|''')[\s\S]*?\1/g, (m) => {
+                commentTags.push(`<span class="comment1">${m}</span>`);
+                return `__COMMENT_${commentTags.length - 1}__`;
+            });
+
+            // 4. 保护块注释 /* ... */（JS）
+            html = html.replace(/\/\*[\s\S]*?\*\//g, (m) => {
+                commentTags.push(`<span class="comment1">${m}</span>`);
+                return `__COMMENT_${commentTags.length - 1}__`;
+            });
+
+            // 5. 保护行注释 // ...（JS）
+            html = html.replace(/(\/\/.*?$)/gm, (m) => {
+                commentTags.push(
+                    `<span class="comment" onclick="speakText('${m.replace("//", "").replace(/'/g, "\\'")}')" style="cursor: pointer">${m}</span>`
+                );
+                return `__COMMENT_${commentTags.length - 1}__`;
+            });
+
+            // 6. 保护 Python 行注释 # ...（注意：不要匹配到 HTML 实体 &#...;）
+            html = html.replace(/(^|\s)(#[^\n]*)/gm, (m, prefix, comment) => {
+                commentTags.push(
+                    `<span class="comment" onclick="speakText('${comment.replace("#", "").replace(/'/g, "\\'")}')" style="cursor: pointer">${comment}</span>`
+                );
+                return `${prefix}__COMMENT_${commentTags.length - 1}__`;
+            });
+
+            // 7. 双引号字符串 "..." 变色（单行，支持 \" 转义）
+            //    必须在关键字高亮之前占位，否则字符串里的 if/for 也会被染色
+            //    放在注释之后，注释里的引号不会被当成字符串
+            const stringTags = [];
+            html = html.replace(/"(?:[^"\\\n]|\\.)*"/g, (m) => {
+                stringTags.push(`<span class="string">${m}</span>`);
+                return `__STRING_${stringTags.length - 1}__`;
+            });
+
+            // 8. Python 关键字（第一组，类似 function/def 级别）
+            const pyKeywords = [
+                'def', 'class', 'import', 'from', 'as', 'lambda',
+                'return', 'yield', 'async', 'await', 'global', 'nonlocal'
+            ];
+            html = html.replace(
+                new RegExp(`\\b(${pyKeywords.join('|')})\\b`, 'g'),
+                '<span class="keyword">$1</span>'
+            );
+
+            // 9. Python 关键字（第二组，类似 if/else 级别）
+            const pyKeywords1 = [
+                'if', 'elif', 'else', 'for', 'while', 'in', 'is', 'not',
+                'and', 'or', 'try', 'except', 'finally', 'with', 'raise',
+                'assert', 'del', 'pass', 'break', 'continue',
+                'None', 'True', 'False', 'self', 'super'
+            ];
+            html = html.replace(
+                new RegExp(`\\b(${pyKeywords1.join('|')})\\b`, 'g'),
+                '<span class="keyword1">$1</span>'
+            );
+
+            // 10. 原有 JS 关键字（保留）
+            const keywords = ['function', 'var', 'let', 'const', 'return'];
+            html = html.replace(
+                new RegExp(`\\b(${keywords.join('|')})\\b`, 'g'),
+                '<span class="keyword">$1</span>'
+            );
+
+            const keywords1 = [
+                'for', 'while', 'if', 'else', 'null', 'true', 'false',
+                'this', 'constructor'
+            ];
+            html = html.replace(
+                new RegExp(`\\b(${keywords1.join('|')})\\b`, 'g'),
+                '<span class="keyword1">$1</span>'
+            );
+
+            // 11. 可选：Python 内置函数/类型高亮（用 keyword2 类，需自己加 CSS）
+            const pyBuiltins = [
+                'print', 'len', 'range', 'str', 'int', 'float', 'list',
+                'dict', 'set', 'tuple', 'bool', 'open', 'enumerate', 'zip',
+                'map', 'filter', 'sum', 'min', 'max', 'abs', 'sorted',
+                'isinstance', 'type', 'input'
+            ];
+            html = html.replace(
+                new RegExp(`\\b(${pyBuiltins.join('|')})\\b`, 'g'),
+                '<span class="keyword2">$1</span>'
+            );
+
+            // 12. 还原字符串、注释、input 和原有标签
+            html = html.replace(/__STRING_(\d+)__/g, (_, i) => stringTags[i]);
+            html = html.replace(/__COMMENT_(\d+)__/g, (_, i) => commentTags[i]);
+            html = html.replace(/__INPUT_(\d+)__/g, (_, i) => inputTags[i]);
+            html = html.replace(/__TAG_(\d+)__/g, (_, i) => htmlTags[i]);
+
+            block.innerHTML = html;
+        });
+    }
+
+    // 第一次加载执行
+    highlight();
+
+    // 监听卡片切换（Anki 特殊事件）
+    document.addEventListener("anki-show", highlight);
+</script>
+
+
+<script>
+    var initialInputLength = 0
+
+    function isFuzzyPrefix(userInput, target) {
+        const u = userInput.replaceAll(" ", "").toLowerCase();
+        const t = target.replaceAll(" ", "").toLowerCase();
+
+        let i = 0, j = 0;
+        while (i < u.length && j < t.length) {
+            if (u[i] === t[j]) {
+                // 普通字符匹配
+                i++;
+                j++;
+            } else if ((u[i] === ')' && u[i - 1] === '(') || (u[i] === ']' && u[i - 1] === '[')) {
+                // 特判: 用户输入了 () 或 []，跳过目标里括号/中括号内容
+                const closing = u[i]; // ')' 或 ']'
+                while (j < t.length && t[j] !== closing) j++;
+                if (j < t.length && t[j] === closing) {
+                    i++;
+                    j++; // 同时跳过右括号/中括号
+                } else {
+                    return false;
+                }
+            } else if ((u[i] === ')' && t[j] !== ')') || (u[i] === ']' && t[j] !== ']')) {
+                // 新增规则: 用户多打了 ) 或 ]，直接跳过
+                i++;
+            } else {
+                return false;
+            }
+        }
+
+        // 如果用户还有剩余输入，允许它只包含多余的 ) 或 ]
+        while (i < u.length) {
+            if (u[i] !== ')' && u[i] !== ']') return false;
+            i++;
+        }
+
+        return true; // 能走到这里都算前缀
+    }
+
+
+    document.querySelectorAll('input').forEach((input, index) => {
+        input.placeholder = input.placeholder.trim();
+
+        const length = input.placeholder.length//	input.getAttribute('placeholder').length
+        let width = Math.max(length > 100 ? (length * 10) : (length * 10), 40)
+
+        width = Math.min(width, 700)
+        input.style.width = width + 'px'
+
+        input.dataset.charIndex = 0; // 初始化字符索引为0
+        input.value = input.placeholder.substring(0, initialInputLength)
+        input.dataset.charIndex = input.value.length;
+        if (index === 0) {
+            input.focus()
+        }
+        // 监听输入事件
+        input.addEventListener('input', () => {
+            const targetString = input.placeholder.toLowerCase(); // 使用 placeholder 作为目标字符串
+            const userInput = input.value.toLowerCase();
+
+            // 更新字符索引为当前输入字符数
+            input.dataset.charIndex = userInput.length;
+
+            // 只有当 placeholder 存在时才进行颜色变换
+            if (userInput.replaceAll(" ", "").toLowerCase() === targetString.replaceAll(" ", "").toLowerCase()) {
+                input.className = 'orange'; // 完全正确
+            } else if (isFuzzyPrefix(userInput, targetString)) {
+                input.className = 'green'; // 前缀正确/容错通过
+            } else {
+                input.className = 'red'; // 错误
+            }
+
+        });
+
+        // 监听获取焦点事件
+        input.addEventListener('focus', () => {
+            input.dataset.charIndex = input.value.length; // 设置charIndex为当前输入字符数
+            const length = input.value.length;
+            input.setSelectionRange(length, length);
+        });
+
+        // 处理双击事件
+        input.addEventListener('click', (event) => {
+            event.preventDefault();
+            const placeholderValue = input.placeholder;
+            if (event.shiftKey && event.ctrlKey) {
+                document.querySelectorAll("input").forEach(input => {
+                    input.value = "";
+                    input.dataset.charIndex = 0;
+                })
+            } else if (event.shiftKey) {
+                document.querySelectorAll("input").forEach(input => {
+                    input.value = input.placeholder;
+                    input.dataset.charIndex = input.placeholder.length; // 更新字符索引为placeholder的长度
+                    input.className = 'orange';
+                })
+            } else if (event.altKey) {
+                input.value = placeholderValue; // 显示完整的placeholder值
+                input.dataset.charIndex = placeholderValue.length; // 更新字符索引为placeholder的长度
+                input.className = 'orange';
+            } else if (event.ctrlKey) {
+                input.value = "";
+                input.dataset.charIndex = 0;
+            } else {
+                let charIndex = parseInt(input.dataset.charIndex, 10); // 获取当前字符索引
+
+                if (placeholderValue && charIndex < placeholderValue.length) {
+                    input.value += placeholderValue.charAt(charIndex); // 添加当前字符
+                    charIndex++; // 更新字符索引
+                    input.dataset.charIndex = charIndex; // 存储新的索引
+                    if (charIndex === input.placeholder.length) {
+                        input.className = 'orange';
+                    }
+                }
+            }
+        });
+
+        input.addEventListener('keydown', (event) => {
+            if (document.activeElement === input) {
+                if (event.key === '`') {
+                    event.preventDefault();
+                    let charIndex = parseInt(input.dataset.charIndex, 10); // 获取当前字符索引
+
+                    if (input.placeholder && charIndex < input.placeholder.length) {
+                        input.value += input.placeholder.charAt(charIndex); // 添加当前字符
+                        charIndex++; // 更新字符索引
+                        input.dataset.charIndex = charIndex; // 存储新的索引
+                        if (charIndex === input.placeholder.length) {
+                            input.className = 'orange';
+                        }
+                    }
+                } else if (event.key === 'F4') {
+                    document.querySelectorAll('input').forEach(input => {
+                        input.value = answer.substring(0, initialInputLength)
+                    })
+                } else if (event.key === 'F3') {
+                    input.blur()
+                } else if (event.key === 'F2') {
+                    input.value = input.placeholder; // 显示完整的placeholder值
+                    input.dataset.charIndex = input.placeholder.length; // 更新字符索引为placeholder的长度
+                    input.className = 'orange';
+                }
+            }
+        });
+
+        // 处理长按显示完整的 placeholder
+        let longPressTimeout;
+
+        input.addEventListener('mousedown', () => {
+            longPressTimeout = setTimeout(() => {
+                const placeholderValue = input.placeholder;
+                input.value = placeholderValue; // 显示完整的placeholder值
+                input.dataset.charIndex = placeholderValue.length; // 更新字符索引为placeholder的长度
+                input.className = 'orange';
+            }, 600); // 设置长按时间，例如600毫秒
+        });
+
+        input.addEventListener('mouseup', () => {
+            clearTimeout(longPressTimeout); // 取消长按显示操作
+        });
+
+        input.addEventListener('mouseleave', () => {
+            clearTimeout(longPressTimeout); // 取消长按显示操作
+        });
+
+    });
+
+    document.querySelectorAll("li").forEach((li) => {
+        li.addEventListener("click", (e) => {
+            if(e.altKey){
+                let result = []
+                document.querySelectorAll("li").forEach(li => {
+                    result.push(li.textContent)
+                })
+                const resultString = result.join("|||")
+                copyToClipboard(resultString)
+                alert(resultString)
+            } else {
+                const text = li.textContent || li.innerText;
+
+                // 创建临时 textarea 元素
+                const textarea = document.createElement("textarea");
+                textarea.value = text;
+                document.body.appendChild(textarea);
+
+                // 选择并复制文本
+                textarea.select();
+                document.execCommand("copy");
+
+                // 清理临时元素
+                document.body.removeChild(textarea);
+            }
+        })
+    })
+
+</script>

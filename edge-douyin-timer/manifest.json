@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "域名浏览计时器",
+  "version": "0.1.0",
+  "description": "在指定域名（默认抖音）的页面下方显示一个计时器，统计本次浏览该域名的时长；可在插件里增删要统计的域名。",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "域名浏览计时器"
+  }
+}

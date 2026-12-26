@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-read-aloud",
+  "name": "朗读选中文字",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "选中文字朗读;鼠标悬浮自动高亮段落,朗读键直接读那一段。支持过滤中文、复读、显示当前单词。",
+  "author": "Don-Up",
+  "isDesktopOnly": false
+}

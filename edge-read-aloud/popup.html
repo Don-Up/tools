@@ -13,7 +13,7 @@
         </div>
 
         <div class="field field-voice">
-            <label for="voiceSelect">语音</label>
+            <label for="voiceSelect">英文语音</label>
             <select id="voiceSelect"></select>
         </div>
 
@@ -21,6 +21,19 @@
             <label for="rateInput">速度</label>
             <input type="range" id="rateInput" min="0.5" max="2" step="0.1" value="1">
             <span class="value" id="rateValue">1.0</span>
+        </div>
+
+        <div class="field field-voice">
+            <label for="zhVoiceSelect">中文语音</label>
+            <select id="zhVoiceSelect"></select>
+        </div>
+
+        <div class="hint" id="zhVoiceHint"></div>
+
+        <div class="field field-wide">
+            <label for="zhRateInput">中文速度</label>
+            <input type="range" id="zhRateInput" min="0.5" max="2" step="0.1" value="1">
+            <span class="value" id="zhRateValue">1.0</span>
         </div>
 
         <div class="field">
@@ -35,8 +48,87 @@
             <span class="value" id="volumeValue">1.0</span>
         </div>
 
+        <div class="field field-check">
+            <label for="hoverCheck">悬浮</label>
+            <label class="check">
+                <input type="checkbox" id="hoverCheck">
+                <span>鼠标悬浮自动选中段落并高亮(Alt+3 也能开关)</span>
+            </label>
+        </div>
+
+        <div class="field field-check">
+            <label for="hoverColor">高亮色</label>
+            <div class="swatches">
+                <button type="button" class="swatch" data-color="#4a7c59" data-opacity="0.5" style="background:#4a7c59" title="护眼绿"></button>
+                <button type="button" class="swatch" data-color="#808080" data-opacity="0.5" style="background:#808080" title="灰色"></button>
+                <button type="button" class="swatch" data-color="#000000" data-opacity="0.9" style="background:#000000" title="黑色"></button>
+                <input type="color" id="hoverColor" value="#4a7c59">
+            </div>
+        </div>
+
+        <div class="field">
+            <label for="hoverOpacity">深浅</label>
+            <input type="range" id="hoverOpacity" min="0.05" max="1" step="0.01" value="0.5">
+            <span class="value" id="hoverOpacityValue">0.50</span>
+        </div>
+
+        <div class="field field-check">
+            <label for="wordCheck">单词</label>
+            <label class="check">
+                <input type="checkbox" id="wordCheck">
+                <span>朗读英文时在屏幕中间显示当前念到的单词(中文朗读不显示)</span>
+            </label>
+        </div>
+
+        <div class="field field-check">
+            <label for="rightClickCheck">鼠标</label>
+            <label class="check">
+                <input type="checkbox" id="rightClickCheck">
+                <span>右键当朗读键(只在有高亮时接管)</span>
+            </label>
+        </div>
+
+        <div class="field field-check">
+            <label for="swapLangCheck">反转</label>
+            <label class="check">
+                <input type="checkbox" id="swapLangCheck">
+                <span>反转中英:右键用中文语音、中键用英文语音(默认是右键英文、中键中文)</span>
+            </label>
+        </div>
+
+        <div class="field field-voice">
+            <label for="ignoreInput">忽略字符</label>
+            <input type="text" id="ignoreInput" placeholder="例如:*,#,[,],(,)" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="hint">多个字符用英文逗号分隔,朗读时会把它们去掉。</div>
+
+        <div class="field field-check">
+            <label for="whitelistCheck">白名单</label>
+            <label class="check">
+                <input type="checkbox" id="whitelistCheck">
+                <span>只在名单里的网页启用(名单外的网页不启用任何功能)</span>
+            </label>
+        </div>
+
+        <div class="field field-voice">
+            <label for="whitelistInput">域名</label>
+            <input type="text" id="whitelistInput" placeholder="例如:x.com,zhihu.com" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="hint">多个域名用英文逗号分隔,包含关系即可(填 x.com,www.x.com 也算)。留空则不限制。</div>
+
+        <div class="field field-check">
+            <label for="doubleCheck">复读</label>
+            <label class="check">
+                <input type="checkbox" id="doubleCheck">
+                <span>按句号/问号/感叹号/分号断句,每个句子念两遍</span>
+            </label>
+        </div>
+
         <div class="buttons">
             <button type="button" id="testBtn" class="btn">试听</button>
+            <button type="button" id="zhTestBtn" class="btn">试听中文</button>
             <button type="button" id="readBtn" class="btn btn-primary">朗读选中</button>
             <button type="button" id="stopBtn" class="btn">停止</button>
         </div>

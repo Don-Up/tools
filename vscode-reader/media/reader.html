@@ -1,0 +1,2997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document & TTS</title>
+    <style>
+        small {
+            color: #aaa;
+            font-size: 14px;
+        }
+
+        .word {
+            position: relative;
+            display: inline-block; /* 保持伪元素和文本的大小一致 */
+            line-height: 2;
+        }
+
+        .word::before {
+            content: ""; /* 生成伪元素 */
+            position: absolute;
+            top: 5px;
+            left: 0;
+            right: 0;
+            bottom: 6px;
+            background: #454545;
+            opacity: 1; /* 默认显示遮罩 */
+            pointer-events: none; /* 让鼠标事件穿透到下层元素 */
+            border-radius: 1px;
+        }
+
+        .word:hover::before {
+            opacity: 0; /* 悬停时隐藏遮罩 */
+        }
+
+        .mask-container {
+            position: relative;
+            background: #2c2c2c; /* Container background (optional) */
+            display: inline-block;
+            flex-direction: column;
+            align-items: start;
+            justify-content: center;
+            overflow: hidden; /* Ensures the mask stays within bounds */
+        }
+
+        /* Grey mask (covers text by default) */
+        .mask-container::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #454545; /* Solid grey (no transparency) 363636*/
+            transition: opacity 0.3s ease;
+        }
+
+        /* Text styling (hidden by default) */
+        .masked-text {
+            opacity: 0; /* Start invisible */
+            z-index: 1; /* Ensures text is above the mask when visible */
+            transition: opacity 0.3s ease;
+            color: white; /* Optional: improves readability */
+        }
+
+        /* Hover effect: Hide mask and show text */
+        .mask-container:hover::before {
+            display: none; /* Mask disappears */
+        }
+
+        .mask-container:hover .masked-text {
+            display: block; /* Text appears */
+        }
+
+        b {
+            color: orange;
+        }
+
+        .text-block {
+            margin-bottom: 10px;
+            margin-top: 20px;
+            font-size: 16px;
+            font-family: "Corbel", 'Segoe UI', Tahoma, Verdana, sans-serif;
+            color: #dfe1e5;
+            font-weight: normal;
+            display: block;
+            cursor: pointer;
+        }
+
+        .code-span {
+            color: lightskyblue !important;
+        }
+
+        li {
+            font-size: 16px;
+            font-family: "Corbel", 'Segoe UI', Tahoma, Verdana, sans-serif;
+            color: #dfe1e5;
+            font-weight: normal;
+        }
+
+        button {
+            background-color: #1e88e5;
+            color: white;
+            border: none;
+            padding: 10px 12px;
+            cursor: pointer;
+            border-radius: 2px;
+        }
+
+        button:hover {
+            background-color: #1565c0;
+        }
+
+        blockquote {
+            margin: 10px 0;
+            padding-left: 15px;
+            border-left: 3px solid #1e88e5;
+            color: #b0b0b0;
+            background: #2f363d;
+            padding: 5px 10px;
+            font-size: 14px;
+            font-family: "Corbel", 'Segoe UI', Tahoma, Verdana, sans-serif;
+        }
+
+        select {
+            width: 145px
+        }
+
+        input {
+            width: 50px
+        }
+
+        select, input {
+            padding: 10px;
+            background-color: #1e1e1e;
+            color: #e0e0e0;
+            border: 1px solid #333;
+        }
+
+        #rateSlider {
+            width: 80px;
+            vertical-align: middle;
+        }
+
+        #rateValue {
+            color: #e0e0e0;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: auto;
+            position: relative;
+            flex-direction: column;
+            background: #2b2b2b; /* rgba(18, 18, 18, 1) 背景色为 #121212，#2f363d 透明度为 0.7 */
+            backdrop-filter: blur(0px);
+        }
+
+        #content {
+
+        }
+
+        #wrapper {
+            overflow: auto;
+            height: 100vh;
+        }
+        #sidePanel {
+            position: fixed;
+            top: 0;
+            right: 0;
+            width: 40vw;
+            height: 100vh;
+            border: none;
+            background: #121212;
+            z-index: 50;
+            display: none;
+        }
+        #sidePanel.shown { display: block; }
+        body.side-panel-open { padding-right: 40vw; }
+        #focusTableFrame {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            border: none;
+            background: #121212;
+            z-index: 2000;  /* above .controls (1000) so the iframe fully overlays the reader's top bar */
+            display: none;
+        }
+        #focusTableFrame.shown { display: block; }
+        #focusDataflowFrame {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            border: none;
+            background: #121212;
+            z-index: 2000;  /* above .controls (1000) so the iframe fully overlays the reader's top bar */
+            display: none;
+        }
+        #focusDataflowFrame.shown { display: block; }
+        #focusMermaidFrame {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            border: none;
+            background: #121212;
+            z-index: 2000;  /* above .controls (1000) so the iframe fully overlays the reader's top bar */
+            display: none;
+        }
+        #focusMermaidFrame.shown { display: block; }
+        #focusClassFrame {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            border: none;
+            background: #121212;
+            z-index: 2000;  /* above .controls (1000) so the iframe fully overlays the reader's top bar */
+            display: none;
+        }
+        #focusClassFrame.shown { display: block; }
+        #focusJsonFrame {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            border: none;
+            background: #121212;
+            z-index: 2000;  /* above .controls (1000) so the iframe fully overlays the reader's top bar */
+            display: none;
+        }
+        #focusJsonFrame.shown { display: block; }
+        #focusOptionsFrame {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            border: none;
+            background: #121212;
+            z-index: 2000;  /* above .controls (1000) so the iframe fully overlays the reader's top bar */
+            display: none;
+        }
+        #focusOptionsFrame.shown { display: block; }
+
+        .controls {
+            /* 设置controls为fixed以使其固定在页面顶部 */
+            position: fixed;
+            top: 0;
+            width: 100%;
+            background-color: #212121;
+            padding: 10px 0;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+            z-index: 1000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 10px;
+            height: 60px;
+            margin: 0; /* 移除外边距 */
+            overscroll-behavior-x: auto;
+            overflow-x: auto; /* 启用水平滚动 */
+            white-space: nowrap; /* 防止子元素换行 */
+        }
+
+        /* Webkit-based browsers (Chrome, Safari, Edge) */
+        #wrapper::-webkit-scrollbar,
+        select::-webkit-scrollbar {
+            width: 8px; /* Width of the scrollbar */
+        }
+
+        #wrapper::-webkit-scrollbar-track,
+        select::-webkit-scrollbar-track {
+            background: #555; /* Color of the scrollbar track */
+        }
+
+        #wrapper::-webkit-scrollbar-thumb,
+        select::-webkit-scrollbar-thumb {
+            background: #888; /* Color of the scrollbar thumb */
+            border-radius: 4px; /* Rounded corners for the scrollbar thumb */
+        }
+
+        #wrapper::-webkit-scrollbar-thumb:hover,
+        select::-webkit-scrollbar-thumb:hover {
+            background: #aaa; /* Color of the scrollbar thumb on hover */
+        }
+
+        /* Firefox */
+        #wrapper,
+        select {
+            scrollbar-width: thin; /* Thickness of the scrollbar */
+            scrollbar-color: #888 #555; /* Color of the scrollbar thumb and track */
+        }
+
+
+        body {
+            background-color: #121212;
+            color: #e0e0e0;
+            font-family: Arial, sans-serif;
+            /* 添加padding-top以避免内容被固定的controls遮挡 */
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+        }
+
+        textarea {
+            width: 90%;
+            height: 150px;
+            padding: 10px;
+            background-color: #1e1e1e;
+            color: #e0e0e0;
+            border: 1px solid #333;
+            margin: 95px auto 0;
+        }
+
+        .preposition {
+            color: greenyellow; /* 设置介词为绿色 */
+            font-weight: normal;
+        }
+
+        .relative-pronoun {
+            color: #00BFFF; /* 关系代词为明亮的蓝色 */
+            font-weight: normal;
+        }
+
+        .adverb {
+            /*color: #FF69B4; !* 副词为粉色 *!*/
+            color: lightsalmon;
+            font-style: italic;
+        }
+
+        .conjunction {
+            color: #808080; /* 连词为淡蓝色 */
+            font-weight: normal;
+        }
+
+        .article {
+            color: #808080; /* 冠词为灰色 */
+            font-weight: normal;
+        }
+
+        .be-verb, .auxiliary-verb {
+            color: #808080; /* be 动词和助动词为灰色 */
+            font-weight: normal;
+        }
+
+        .ing-word {
+            color: #fff; /* 以 ing 结尾的单词为黄色 */
+        }
+
+        h3 {
+            font-size: 20px;
+            border-bottom: #00BFFF 1px solid;
+            padding-bottom: 10px;
+        }
+
+        hr {
+            border: 1px solid grey;
+        }
+
+        .confirm-btn {
+            margin-top: 20px;
+            margin-bottom: 20px;
+            margin-left: auto;
+            margin-right: auto;
+            display: block;
+            width: 100px;
+        }
+
+        .background-image {
+            position: fixed; /* 固定定位 */
+            top: 0;
+            left: 0;
+            width: 100vw; /* 覆盖整个视口宽度 */
+            height: 100vh; /* 覆盖整个视口高度 */
+            background-image: url('img/bg0.png');
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            z-index: -1; /* 置于底层 */
+            /* 模糊度, 默认不模糊*/
+            filter: blur(0px);
+        }
+
+        .background-video {
+            position: fixed; /* 固定定位 */
+            top: 0;
+            left: 0;
+            width: 100vw; /* 覆盖整个视口宽度 */
+            z-index: -1; /* 置于底层 */
+            /* 模糊度, 默认不模糊*/
+            filter: blur(0px);
+        }
+
+        pre {
+            background: #1e1e1e;
+            padding: 0px;
+            border-radius: 5px;
+            overflow-x: auto;
+        }
+
+        code {
+            font-family: 'Consolas', monospace;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        .file-structure {
+            font-family: 'Consolas', monospace;
+            font-size: 14px;
+            line-height: 1.6;
+            background: #1e1e1e;
+            padding: 8px 12px;
+            border-radius: 5px;
+            white-space: pre-wrap;
+        }
+        .file-structure .file-structure-folder {
+            color: #4fc3f7;
+        }
+        .file-structure .file-structure-file {
+            color: #cfd8dc;
+            display: block;
+        }
+        .file-structure .file-structure-path {
+            color: #888;
+            display: block;
+        }
+        .file-structure .file-structure-file:hover,
+        .file-structure .file-structure-folder:hover {
+            background: rgba(79, 195, 247, 0.12);
+        }
+
+        /* mindmap 块:参考 mindmap.html 的层级配色 */
+        .mindmap-container {
+            width: 100%;
+            margin: 0 0 12px;
+            padding: 0;
+            overflow-x: auto;
+        }
+
+        .mindmap-container ul {
+            list-style: none;
+            margin: 0;
+            padding-left: 20px;
+        }
+
+        .mindmap-container .mindmap-node {
+            margin: 8px 0;
+            padding: 4px 8px;
+            border-radius: 4px;
+            line-height: 1.5;
+            position: relative;
+            cursor: pointer;
+            display: inline-block;
+            min-width: fit-content;
+            white-space: nowrap;
+            box-sizing: border-box;
+        }
+
+        .mindmap-container .node-level-0 {
+            font-size: 18px;
+            font-weight: bold;
+            background: #4285f4;
+            color: #fff;
+            margin-left: 0;
+        }
+
+        .mindmap-container .node-level-1 {
+            font-size: 15px;
+            font-weight: bold;
+            background: #80752c;
+            color: #fff;
+            margin-left: 30px;
+        }
+
+        .mindmap-container .node-level-2 {
+            font-size: 14px;
+            background: #1d953f;
+            color: #eee;
+            margin-left: 60px;
+        }
+
+        .mindmap-container .node-level-3 {
+            font-size: 12px;
+            background: #abc88b;
+            color: #333;
+            margin-left: 90px;
+        }
+
+        .mindmap-container .node-level-4 {
+            font-size: 11px;
+            background: #fedcbd;
+            color: #333;
+            margin-left: 120px;
+        }
+
+        /* 层级连接线 */
+        .mindmap-container .node-level-1::before {
+            content: '';
+            position: absolute;
+            left: -20px;
+            top: 50%;
+            width: 20px;
+            height: 1px;
+            background: #999;
+        }
+
+        .mindmap-container .node-level-2::before {
+            content: '';
+            position: absolute;
+            left: -30px;
+            top: 50%;
+            width: 30px;
+            height: 1px;
+            background: #999;
+        }
+
+        .mindmap-container .node-level-3::before {
+            content: '';
+            position: absolute;
+            left: -40px;
+            top: 50%;
+            width: 40px;
+            height: 1px;
+            background: #999;
+        }
+
+        .mindmap-container .node-level-4::before {
+            content: '';
+            position: absolute;
+            left: -50px;
+            top: 50%;
+            width: 50px;
+            height: 1px;
+            background: #999;
+        }
+
+        /* data-snapshot 块:固定高度,一次只显示一条快照 */
+        .data-snapshot {
+            position: relative;
+            height: 300px;
+            background: #1e1e1e;
+            border: 1px solid #333;
+            border-radius: 5px;
+            padding: 14px 16px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .data-snapshot .ds-error,
+        .ds-error {
+            color: #ff8a80;
+            font-family: 'Consolas', monospace;
+            font-size: 13px;
+            margin-bottom: 8px;
+        }
+
+        .data-snapshot .ds-head {
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #333;
+            margin-bottom: 10px;
+            cursor: grab;          /* 抓住头部可以拖动面板 */
+            user-select: none;     /* 拖动时不要选中文字 */
+            touch-action: none;    /* 触屏拖动时不要顺手滚页面 */
+        }
+
+        .data-snapshot .ds-head:active {
+            cursor: grabbing;
+        }
+
+        .data-snapshot .ds-drag-hint {
+            color: #6b7a80;
+            font-size: 12px;
+            font-family: inherit;
+        }
+
+        /* 拖起来之后变成浮动窗口:可以拖到流程图旁边对照着看 */
+        .data-snapshot.ds-floating {
+            position: fixed;
+            z-index: 9999;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+        }
+
+        .data-snapshot .ds-id {
+            font-family: 'Consolas', monospace;
+            font-size: 14px;
+            color: #4fc3f7;
+            font-weight: bold;
+        }
+
+        .data-snapshot .ds-step {
+            font-size: 15px;
+            color: #cfd8dc;
+        }
+
+        .data-snapshot .ds-pos {
+            margin-left: auto;
+            font-size: 13px;
+            color: #888;
+        }
+
+        .data-snapshot .ds-body {
+            flex: 1;
+            overflow-y: auto;
+            min-height: 0;
+        }
+
+        .data-snapshot .ds-row {
+            display: flex;
+            gap: 10px;
+            padding: 4px 0;
+            align-items: flex-start;
+        }
+
+        .data-snapshot .ds-key {
+            font-family: 'Consolas', monospace;
+            font-size: 13px;
+            color: #b0bec5;
+            flex: 0 0 200px;
+            word-break: break-all;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .data-snapshot .ds-key-desc {
+            color: #6b7a80;
+            font-size: 12px;
+            font-family: inherit;
+            word-break: normal;      /* 说明是中文,按词断行,不要逐字断开 */
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
+        }
+
+        .data-snapshot .ds-val {
+            font-size: 14px;
+            color: #e0e0e0;
+            flex: 1;
+            word-break: break-word;
+            white-space: pre-wrap;
+            cursor: pointer;
+        }
+
+        .data-snapshot .ds-val:hover {
+            color: #4fc3f7;
+        }
+
+        .data-snapshot .ds-foot {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding-top: 10px;
+            border-top: 1px solid #333;
+            margin-top: 10px;
+        }
+
+        .data-snapshot .ds-btn {
+            padding: 4px 14px;
+            font-size: 13px;
+            color: #fff;
+            background: #3a86ff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .data-snapshot .ds-btn:hover:not(:disabled) {
+            background: #2a6edc;
+        }
+
+        .data-snapshot .ds-btn:disabled {
+            background: #3a3a3a;
+            color: #777;
+            cursor: default;
+        }
+
+        /* Copy 按钮靠右下角(把前面的 Pre/Next 挤到左边) */
+        .data-snapshot .ds-btn-copy {
+            margin-left: auto;
+        }
+
+        /* 遮罩层（背景半透明） */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            display: none; /* 初始隐藏 */
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 弹窗主体 */
+        .modal {
+            background: darkslategrey;
+            padding: 5px;
+            border-radius: 4px;
+            width: 60vw;
+            height: 60vh;
+            text-align: center;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+        }
+
+        /* 关闭按钮 */
+        .close-btn {
+            background: red;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            margin-top: 10px;
+            cursor: pointer;
+            border-radius: 5px;
+        }
+
+
+        /* 定义pulse动画 */
+        @keyframes pulse {
+            0%, 100% {
+                opacity: 1;
+            }
+            50% {
+                opacity: 0.5;
+            }
+        }
+
+        /* 主容器样式 */
+        .container-anim {
+            position: absolute;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            width: 100vw;
+            height: 100vh; /* 使用视口高度代替100% */
+            z-index: 100;
+            top: 00px;
+        }
+
+        /* 动画元素样式 */
+        .pulse-element {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+
+        /* 文本样式 */
+        .centered-text {
+            text-align: center;
+            font-style: italic;
+            font-size: 2.5rem;
+            line-height: 1.75rem;
+        }
+
+        #tocPanel {
+            position: fixed;
+            top: 0;
+            left: 0;
+            bottom: 0;
+            width: 220px;
+            background: #1e1e1e;
+            border-right: 1px solid #333;
+            overflow-y: auto;
+            padding: 88px 0 10px 0;
+            box-sizing: border-box;
+            z-index: 40;
+            display: none;
+            scrollbar-width: thin;
+            scrollbar-color: #555 transparent;
+        }
+        #tocPanel::-webkit-scrollbar {
+            width: 6px;
+        }
+        #tocPanel::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        #tocPanel::-webkit-scrollbar-thumb {
+            background: #555;
+            border-radius: 3px;
+        }
+        #tocPanel::-webkit-scrollbar-thumb:hover {
+            background: #777;
+        }
+        body.toc-open #tocPanel { display: block; }
+        body.toc-open .container { margin-left: max(220px, calc(50vw - 400px)); }
+        #tocPanel:empty { display: none; }
+        .toc-target {
+            scroll-margin-top: 88px;
+        }
+        .toc-entry {
+            display: block;
+            padding: 4px 10px;
+            color: #dfe1e5;
+            cursor: pointer;
+            font-family: "Corbel", 'Segoe UI', Tahoma, Verdana, sans-serif;
+            font-size: 14px;
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+            text-decoration: none;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .toc-entry:hover {
+            background: #2c2c2c;
+            color: #00BFFF;
+        }
+        .toc-entry:focus-visible {
+            outline: 2px solid #00BFFF;
+            outline-offset: -2px;
+        }
+        .toc-level-1 { padding-left: 10px; font-weight: 600; }
+        .toc-level-2 { padding-left: 20px; color: #FFA500; }
+        .toc-level-3 { padding-left: 30px; font-size: 13px; }
+        .toc-level-4 { padding-left: 40px; font-size: 13px; color: #b0b0b0; }
+        .toc-level-5 { padding-left: 50px; font-size: 12px; color: #b0b0b0; }
+        body.toc-hidden #tocPanel { display: none; }
+        .focus-table-btn {
+            display: block;
+            margin: 10px 0 4px 0;
+            padding: 2px 10px;
+            background: transparent;
+            color: #888;
+            border: 1px solid #444;
+            border-radius: 4px;
+            font-size: 12px;
+            font-family: inherit;
+            cursor: pointer;
+        }
+        .focus-table-btn:hover {
+            color: #00BFFF;
+            border-color: #00BFFF;
+        }
+    </style>
+    <link rel="stylesheet"
+          href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/styles/atom-one-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/highlight.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+<aside id="tocPanel" aria-label="Table of contents"></aside>
+<div id="wrapper">
+    <!--    <video autoplay loop muted playsinline class="background-video">-->
+    <!--        <source src="mp4/bg.mp4" type="video/mp4">-->
+    <!--        Your browser does not support the video tag.-->
+    <!--    </video>-->
+    <!--    <div class="background-image"></div>-->
+
+
+    <div class="controls" id="toggleElement">
+        <button id="insertBtn" onclick="insertText()" style="display: none">Insert</button>
+        <!--        <button onclick="openModal()">Open</button>-->
+        <select id="voiceSelect"></select>
+        <input id="repeatCount" type="number" min="1" value="1" placeholder="count">
+        <input id="repeatCount1" type="number" min="3" value="3" placeholder="count">
+        <button id="fullscreenBtn" style="width: 60px;display: none">Full</button>
+        <span style="margin-left: 10px;">Speed</span>
+        <input id="rateSlider" type="range" min="0.5" max="2" step="0.05" value="1.00" title="语速">
+        <span id="rateValue">1.00</span>
+        <span style="display: block">Opacity</span>
+        <input type="range" id="opacity-slider" min="0" max="1" step="0.01" value="1"
+               style="width: 40px;display: block">
+        <!-- 控制背景模糊度的滑块 -->
+        <span>Blur</span>
+        <div>
+            <input type="range" id="blur-slider" min="0" max="10" step="0.1" value="0" style="width: 40px;">
+            <input type="range" id="blur-slider1" min="0" max="20" step="1" value="0" style="width: 40px;">
+        </div>
+        <!-- a select used to change font weight of text-block -->
+        <select id="font-weight-select" style="width: 60px" aria-label="select">
+            <option value="lighter">Lighter</option>
+            <option value="normal">Normal</option>
+            <option value="bold">Bold</option>
+        </select>
+        <!-- a select used to change font family -->
+        <select id="font-family-select" style="width: 60px" aria-label="select">
+            <option value="Corbel">Corbel</option>
+            <option value="Consolas">Consolas</option>
+            <option value="Inter">Inter</option>
+            <option value="Georgia">Georgia</option>
+            <option value="Lucida Sans">Lucida Sans</option>
+            <option value="Roboto">Roboto</option>
+            <option value="Droid Sans Mono">Droid Sans Mono</option>
+            <option value="DuBai">DuBai</option>
+            <option value="Arial">Arial</option>
+            <option value="Microsoft YaHei">Microsoft YaHei</option>
+            <option value="SimSun">SimSun</option>
+            <option value="SimHei">SimHei</option>
+            <option value="Lucida Fax">Lucida Fax</option>
+        </select>
+        <div style="display: flex;flex-direction: column">
+            <switch>
+                <input type="checkbox" id="autoPlayCheckbox">
+                <label for="autoPlayCheckbox" style="margin-left: -20px;" id="autoPlayLabel">Auto Play</label>
+            </switch>
+            <switch>
+                <input type="checkbox" id="hideReadCheckbox">
+                <label for="hideReadCheckbox" style="margin-left: -20px;" id="hideReadLabel">Hide Read</label>
+            </switch>
+        </div>
+        <div style="display: flex;flex-direction: column">
+            <switch id="fullscreenToggle" style="margin-left: -20px;">
+                <input type="checkbox" id="ecCheckBox">
+                <label for="ecCheckBox" style="margin-left: -20px;" id="ecLabel">EC</label>
+            </switch>
+            <switch id="fullscreenToggle" style="margin-left: -20px;">
+                <input type="checkbox" id="e2CheckBox">
+                <label for="e2CheckBox" style="margin-left: -20px;" id="eceLabel">E2</label>
+            </switch>
+        </div>
+        <div style="display: flex;flex-direction: column">
+            <switch id="fullscreenToggle" style="margin-left: -20px;">
+                <input type="checkbox" id="smallTextOnly">
+                <label for="smallTextOnly" style="margin-left: -20px;" id="smallTextOnlyCheckBox">S</label>
+            </switch>
+            <switch id="fullscreenToggle" style="margin-left: -20px;">
+                <input type="checkbox" id="cbHighlight" checked>
+                <label for="cbHighlight" style="margin-left: -20px;" id="handleHighlight">H</label>
+            </switch>
+        </div>
+        <button onclick="stopText()">Stop</button>
+        <button id="btnAutoScroll">Start Scroll</button>
+        <input type="range" id="scroll-speed" min="1" max="40" step="1" value="1" style="width: 80px">
+        <input type="file" id="imageInput" accept="image/*" style="display: none;">
+        <button id="selectImage" class="btnCopy">Select Bg</button>
+    </div>
+    <div class="container">
+        <div id="content"></div>
+        <!-- 遮罩层 -->
+        <div class="modal-overlay" id="modalOverlay">
+            <div class="modal">
+                <!-- 显示子网页: https://don-up.github.io/tools/md/ -->
+                <iframe id="iframe" style="width: 100%; height: 100%; border: none;"></iframe>
+                <button class="close-btn" onclick="closeModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="container-anim">
+        <div class="pulse-element">
+            <div class="centered-text">translating...</div>
+        </div>
+    </div>
+
+</div>
+
+<img id="imgBg" src="img/bg0.png" alt="background"
+     style="object-fit: cover;position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1;">
+
+<audio id="soundFX" src="mp3/bounce.mp3"></audio>
+
+<iframe id="sidePanel" src="https://don-up.github.io/tools/card-timer"></iframe>
+<iframe id="focusTableFrame" src="about:blank"></iframe>
+<iframe id="focusDataflowFrame" src="about:blank"></iframe>
+<iframe id="focusMermaidFrame" src="about:blank"></iframe>
+<iframe id="focusClassFrame" src="about:blank"></iframe>
+<iframe id="focusJsonFrame" src="about:blank"></iframe>
+<iframe id="focusOptionsFrame" src="about:blank"></iframe>
+
+<script>
+    const isProd = window.location.origin === "https://don-up.github.io"
+    const FOCUS_TABLE_URL = !isProd?
+        "http://localhost:63342/html-tools/focus-table.html?_ijt=nef83c3obbgm28hunkhqd2ein3&_ij_reload=RELOAD_ON_SAVE":
+        "https://don-up.github.io/tools/focus-table";
+    const FOCUS_DATAFLOW_URL = !isProd?
+        "http://localhost:63342/html-tools/focus-dataflow.html?_ijt=a9b8bnbhlng3cb44ckssbrjrta&_ij_reload=RELOAD_ON_SAVE":
+        "https://don-up.github.io/tools/focus-dataflow";
+    const FOCUS_MERMAID_URL = !isProd?
+        "http://localhost:63342/html-tools/focus-mermaid.html?_ijt=av6prn444svnt2ts4i6hb2ed27&_ij_reload=RELOAD_ON_SAVE":
+        "https://don-up.github.io/tools/focus-mermaid";
+    const FOCUS_CLASS_URL = !isProd?
+        "http://localhost:63342/html-tools/focus-class.html?_ijt=k15mru4hpoaekqksr42peamdok&_ij_reload=RELOAD_ON_SAVE":
+        "https://don-up.github.io/tools/focus-class";
+    const FOCUS_JSON_URL = !isProd?
+        "http://localhost:63342/html-tools/focus-json.html?_ijt=aom9p0ej4n5vi8mvbqdmlpn9d8&_ij_reload=RELOAD_ON_SAVE":
+        "https://don-up.github.io/tools/focus-json";
+    const FOCUS_OPTIONS_URL = !isProd?
+        "http://localhost:63342/html-tools/options.html":
+        "https://don-up.github.io/tools/options";
+    let isPlaying = false;
+    let voices = [];
+    let currentSpeaker = localStorage.getItem("currentSpeaker") || "Microsoft Andrew Online (Natural) - English (United States)";
+    let currentVoice = null;
+    let cnVoice = null
+    let enVoice = null;
+    let currentFont = localStorage.getItem("currentFont") || "Corbel";
+    let bookName = null
+    let doubleMode = false
+    let tripleMode = false
+
+    const smallTextOnly = document.getElementById("smallTextOnly")
+
+
+    const soundFX = document.getElementById('soundFX');
+
+    const containerAnim = document.querySelector(".container-anim")
+    const imgBg = document.getElementById("imgBg");
+
+    // Load image from local storage if it exists
+    const savedBase64Image = localStorage.getItem('base64Image');
+    if (savedBase64Image) {
+        imgBg.src = savedBase64Image;
+    }
+
+    const hideReadCheckbox = document.getElementById("hideReadCheckbox");
+    hideReadCheckbox.checked = localStorage.getItem("hideRead") === "true";
+    if (localStorage.getItem("tocHidden") === "true") {
+        document.body.classList.add("toc-hidden");
+    }
+    hideReadCheckbox.addEventListener("change", function () {
+        localStorage.setItem("hideRead", hideReadCheckbox.checked);
+    });
+
+    document.getElementById("imageInput").addEventListener("change", function (event) {
+        const file = event.target.files[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                imgBg.src = e.target.result;
+                // Save the Base64 string to local storage
+                localStorage.setItem('base64Image', e.target.result);
+            };
+            reader.readAsDataURL(file);
+        }
+    });
+
+    document.getElementById("selectImage").addEventListener("click", function () {
+        document.getElementById("imageInput").click();
+    });
+
+
+    // let hostName = window.location.hostname;
+    const autoPlay = document.getElementById("autoPlayCheckbox")
+    autoPlay.checked = localStorage.getItem("autoPlay") === "true";
+    autoPlay.addEventListener("change", function () {
+        localStorage.setItem("autoPlay", autoPlay.checked);
+    });
+
+    let screenWidth = window.innerWidth;
+    if (screenWidth < 1400) {
+        // document.querySelector(".controls").style.gap = "10px";
+        document.querySelectorAll("button").forEach((button) => {
+            button.style.padding = "5px 10px";
+        })
+    }
+
+    // 打开弹窗
+    function openModal() {
+        document.getElementById("modalOverlay").style.display = "flex";
+    }
+
+    // 关闭弹窗
+    function closeModal() {
+        document.getElementById("modalOverlay").style.display = "none";
+    }
+
+    // 点击遮罩层关闭弹窗
+    document.getElementById("modalOverlay").addEventListener("click", function (event) {
+        if (event.target === this) {
+            closeModal();
+        }
+    });
+
+    const contentWrapper = document.getElementById("wrapper");
+    let scrollTop = 0
+    // 监听页面滚动事件, 并记录当前最新滑动到的位置
+    contentWrapper.addEventListener("scroll", function () {
+        // 获取滚动的垂直位置
+        scrollTop = contentWrapper.scrollTop;
+    });
+
+    // 在页面退出或刷新前将scrollTop保存到LocalStorage中
+    window.addEventListener("beforeunload", function () {
+        if (bookName) {
+            localStorage.setItem(bookName, scrollTop);
+        }
+    });
+
+    function loadIframe() {
+        let iframe = document.getElementById("iframe");
+        let url = "https://don-up.github.io/tools/md/"; // 你的网页地址
+        iframe.src = url + "?t=" + new Date().getTime(); // 添加时间戳
+    }
+
+    loadIframe(); // 初次加载
+
+
+    // 监听 iframe 发送的消息
+    window.addEventListener("message", function (event) {
+        // book name 来自 tools/md 选择器,是字符串;focus-* close 消息是对象
+        // ({ type: 'focus-xxx-close' }),不能按"无 source 字段"判断,否则关闭 iframe
+        // 会触发此分支,把被 openClassFocus 污染过的剪贴板误当成正文渲染。
+        if (event.origin === "https://don-up.github.io" && typeof event.data === "string") {
+            bookName = event.data;
+            // 关闭弹窗
+            closeModal();
+            getClipboardText().then(text => {
+                if (text) {
+                    renderContent(text);
+                    // 检查LocalStorage中是否有key为bookName, 如果有, 则获取值(滚动位置), 并将contentWrapper滚动到指定位置
+                    if (localStorage.getItem(bookName)) {
+                        const savedScrollTop = localStorage.getItem(bookName);
+                        contentWrapper.scrollTo({
+                            top: savedScrollTop,
+                            behavior: "instant"
+                        });
+                    } else {
+                        contentWrapper.scrollTo({
+                            top: 0,
+                            behavior: "smooth"
+                        });
+                    }
+                } else {
+                    console.log("No clipboard text retrieved.");
+                }
+            });
+        }
+    });
+
+
+    const slideBlur = document.getElementById("blur-slider")
+    const currentBlur = localStorage.getItem("blurValue") || 0
+    slideBlur.value = currentBlur;
+    imgBg.style.filter = `blur(${currentBlur}px)`;
+    slideBlur.addEventListener("input", function () {
+        const blurValue = this.value;
+        imgBg.style.filter = `blur(${blurValue}px)`;
+        localStorage.setItem("blurValue", blurValue);
+        // if (document.querySelector(".background-image") !== null) {
+        //     document.querySelector(".background-image").style.filter = `blur(${blurValue}px)`;
+        // }
+        // if (document.querySelector(".background-video") !== null) {
+        //     document.querySelector(".background-video").style.filter = `blur(${blurValue}px)`;
+        // }
+    });
+
+    document.getElementById("font-weight-select").value = "normal";
+    document.getElementById("font-weight-select").addEventListener("change", function () {
+        document.querySelectorAll(".text-block").forEach(textBlock => {
+            textBlock.style.fontWeight = this.value;
+        });
+    });
+
+    let scrollAnimationId = null
+
+    let scrollSpeed = 1;
+
+    document.getElementById("scroll-speed").addEventListener("input", function () {
+        scrollSpeed = this.value;
+    });
+
+    function startScroll() {
+        if (document.getElementById("btnAutoScroll").textContent === "Stop Scroll") {
+            cancelAnimationFrame(scrollAnimationId);
+            document.getElementById("btnAutoScroll").textContent = "Start Scroll";
+        } else {
+            document.getElementById("btnAutoScroll").textContent = "Stop Scroll";
+
+            if (!contentWrapper) {
+                console.error("Container element not found.");
+                return;
+            }
+
+            const scrollHeight = contentWrapper.scrollHeight;
+            const clientHeight = contentWrapper.clientHeight;
+
+            // Ensure the container is scrollable
+            if (scrollHeight <= clientHeight) {
+                console.log("Container is not scrollable.");
+                return;
+            }
+
+            let scrollTop = contentWrapper.scrollTop; // Capture the current scrollTop position
+
+            function scrollStep() {
+                if (scrollTop < scrollHeight - clientHeight) {
+                    scrollTop += 0.01 * scrollSpeed; // Increment scrollTop by a small amount to simulate scrolling
+                    contentWrapper.scrollTop = scrollTop;
+                    scrollAnimationId = requestAnimationFrame(scrollStep);
+                } else {
+                    contentWrapper.scrollTop = scrollHeight - clientHeight; // Ensure it stays at the bottom
+                    cancelAnimationFrame(scrollAnimationId); // Stop the animation
+                    document.getElementById("btnAutoScroll").textContent = "Start Scroll"; // Change button text
+                }
+            }
+
+            scrollAnimationId = requestAnimationFrame(scrollStep);
+        }
+    }
+
+    document.getElementById("btnAutoScroll").addEventListener("click", startScroll);
+
+
+    const selectFontFamily = document.getElementById("font-family-select");
+    selectFontFamily.value = currentFont
+    selectFontFamily.addEventListener("change", function () {
+        currentFont = this.value;
+        localStorage.setItem("currentFont", this.value);
+        document.querySelectorAll(".text-block").forEach(textBlock => {
+            textBlock.style.fontFamily = this.value;
+        });
+        document.querySelectorAll("li").forEach(textBlock => {
+            textBlock.style.fontFamily = this.value;
+        });
+        for (let element of document.getElementsByTagName("blockquote")) {
+            element.style.fontFamily = this.value;
+        }
+    });
+
+    // Listen to the rate slider changes
+    const rateSlider = document.getElementById("rateSlider");
+    const rateValue = document.getElementById("rateValue");
+    const rate = localStorage.getItem("rateValue") || 1.00
+    rateValue.textContent = rate;
+    rateSlider.value = rate;
+
+    rateSlider.addEventListener("input", function () {
+        rateValue.textContent = Number(this.value).toFixed(2);
+        localStorage.setItem("rateValue", rateValue.textContent);
+    });
+
+    let inLeft = false
+    const fullscreenBtn = document.getElementById("fullscreenBtn");
+    fullscreenBtn.addEventListener("click", function () {
+        if (!inLeft) {
+            container.style.marginLeft = "0px"
+            inLeft = true
+        } else {
+            container.style.margin = "auto"
+            inLeft = false
+        }
+        // if (!document.fullscreenElement) {
+        //     document.documentElement.requestFullscreen();
+        //     fullscreenBtn.textContent = "Exit";
+        // } else {
+        //     document.exitFullscreen();
+        //     fullscreenBtn.textContent = "Full";
+        // }
+    });
+
+    const toggleElement = document.getElementById("toggleElement");
+    let show = true;
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowLeft") {
+            event.preventDefault();
+            if (show) {
+                toggleElement.style.display = "none";
+                show = false;
+            } else {
+                toggleElement.style.display = "flex";
+                show = true;
+            }
+        } else if (event.key === "ArrowRight") {
+            // Usage
+            getClipboardText().then(text => {
+                if (text) {
+                    processText(text);
+                    highlightWords(rootElement);
+                    document.querySelectorAll(".text-block").forEach(textBlock => {
+                        textBlock.style.fontFamily = currentFont;
+                    });
+                    document.querySelectorAll("li").forEach(textBlock => {
+                        textBlock.style.fontFamily = currentFont;
+                    });
+                    for (let element of document.getElementsByTagName("blockquote")) {
+                        element.style.fontFamily = currentFont;
+                    }
+                    contentWrapper.scrollTo({
+                        top: 0,
+                        behavior: "instant"
+                    });
+                } else {
+                    console.log("No clipboard text retrieved.");
+                }
+            });
+        } else if (event.key === "ArrowDown") {
+            event.preventDefault()
+            stopText();
+            if (autoPlay.checked) {
+                if (document.getElementById("btnAutoScroll").textContent === "Stop Scroll") {
+                    cancelAnimationFrame(scrollAnimationId);
+                    document.getElementById("btnAutoScroll").textContent = "Start Scroll";
+                }
+            }
+        } else if (event.key === "ArrowUp") {
+            event.preventDefault()
+            startScroll()
+        } else if (event.key === "0") {
+            // Toggle between dynamic and static backgrounds
+            // if (document.querySelector(".background-video").style.display !== "none") {
+            //     document.querySelector(".background-video").style.display = "none";
+            //     // Pause the video
+            //     document.querySelector(".background-video").pause();
+            // } else {
+            //     document.querySelector(".background-video").style.display = "block";
+            //     document.querySelector(".background-video").play();
+            // }
+        } else if (event.key === "1") {
+            const texts = document.querySelectorAll(".text-block")
+            // Ensure the text-block is positioned relative so the mask can be positioned absolutely within it
+            texts.forEach(text => {
+                if (text.style.color !== "transparent") {
+                    text.style.color = "transparent";
+                } else {
+                    text.style.color = "#dfe1e5";
+                }
+            });
+        } else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyH") {
+            event.preventDefault();
+            const hidden = !document.body.classList.contains("toc-hidden");
+            document.body.classList.toggle("toc-hidden", hidden);
+            localStorage.setItem("tocHidden", hidden ? "true" : "false");
+            if (!hidden && document.querySelectorAll("#content .toc-target").length > 0) {
+                document.body.classList.add("toc-open");
+            }
+        }
+    });
+
+    function populateVoices() {
+        voices = speechSynthesis.getVoices();
+        const voiceSelect = document.getElementById("voiceSelect");
+        voiceSelect.value = currentSpeaker;
+        voiceSelect.addEventListener("change", function () {
+            currentSpeaker = this.value;
+            localStorage.setItem("currentSpeaker", this.value);
+            currentVoice = voices.find(voice => voice.name === this.value);
+            // cnVoice = voices.find(voice => voice.name.includes("云希"))
+        });
+        voiceSelect.innerHTML = "";
+        voices.forEach(voice => {
+            if (voice.lang.startsWith("en") || voice.lang.startsWith("zh")) {
+                const option = document.createElement("option");
+                option.textContent = `${voice.name} - ${voice.lang}`;
+                option.value = voice.name;
+                if (voice.name === currentSpeaker) {
+                    option.selected = true;
+                    currentVoice = voice;
+                }
+                if (voice.name === "Microsoft Ava Online (Natural) - English (United States)") {
+                    enVoice = voice;
+                }
+                cnVoice = voices.find(voice => voice.name.includes("云扬"))
+                voiceSelect.appendChild(option);
+            }
+        });
+    }
+
+    speechSynthesis.onvoiceschanged = populateVoices;
+
+    // Define lists and regular expressions for word highlighting
+    const prepositions = [
+        "at", "in", "on", "under", "above", "below", "beside", "between", "among",
+        "to", "from", "into", "out of", "toward", "towards", "through", "across",
+        "for", "since", "during", "until", "till", "because of", "due to", "with",
+        "without", "of", "about", "against", "as", "like", "despite", "except", "upon", "onto", "near", "over",
+        "within"
+    ];
+    const relativePronouns = ["which", "that", "who", "whom", "whose", "where", "what"];
+    const adverbRegex = /\b\w+ly\b/gi;
+    const conjunctions = [
+        "and", "or", "but", "so", "for", "yet", "nor", "because", "although", "if",
+        "when", "while", "since", "unless", "until", "though", "even though", "as",
+        "as if", "as though", "whereas", "wherever", "whether", "after", "before",
+        "once", "provided that", "so that", "in order that", "now that", "rather than"
+    ];
+    const articles = ["a", "an", "the", "this", "these", "those", "than", "even", "still"];
+    const beVerbs = ["am", "is", "are", "was", "were", "be", "being", "been"];
+    const auxiliaryVerbs = ["do", "does", "did", "have", "has", "had", "will", "would", "shall",
+        "should", "can", "could", "may", "might", "must", "hadn't", "haven't", "hasn't", "shouldn't",
+        "wouldn't", "didn't", "can't", "doesn't", "don't"];
+    const ingWordRegex = /\b\w+ing\b/gi;
+    const prepositionRegex = new RegExp(`\\b(${prepositions.join("|")})\\b`, "gi");
+    const relativePronounRegex = new RegExp(`\\b(${relativePronouns.join("|")})\\b`, "gi");
+    const conjunctionRegex = new RegExp(`\\b(${conjunctions.join("|")})\\b`, "gi");
+    const articleRegex = new RegExp(`\\b(${articles.join("|")})\\b`, "g");
+    const beVerbRegex = new RegExp(`\\b(${beVerbs.join("|")})\\b`, "gi");
+    const auxiliaryVerbRegex = new RegExp(`\\b(${auxiliaryVerbs.join("|")})\\b`, "gi");
+
+    const cbHighlight = document.getElementById("cbHighlight")
+    cbHighlight.checked = localStorage.getItem("cbHighlight") === "true";
+    cbHighlight.addEventListener("change", function () {
+        localStorage.setItem("cbHighlight", this.checked);
+    });
+
+    // Function to highlight specific words within a node
+    function highlightWords(node) {
+        if (!cbHighlight.checked) return
+        if (node.nodeType === Node.TEXT_NODE) {
+            let text = node.nodeValue;
+            text = text.replace(prepositionRegex, "<span class=\"preposition\">$1</span>");
+            text = text.replace(relativePronounRegex, "<span class=\"relative-pronoun\">$1</span>");
+            text = text.replace(adverbRegex, "<span class=\"adverb\">$&</span>");
+            text = text.replace(conjunctionRegex, "<span class=\"conjunction\">$1</span>");
+            text = text.replace(articleRegex, "<span class=\"article\">$1</span>");
+            text = text.replace(beVerbRegex, "<span class=\"be-verb\">$1</span>");
+            text = text.replace(auxiliaryVerbRegex, "<span class=\"auxiliary-verb\">$1</span>");
+            text = text.replace(ingWordRegex, "<span class=\"ing-word\">$&</span>");
+            if (text !== node.nodeValue) {
+                const span = document.createElement("span");
+                span.innerHTML = text;
+                node.replaceWith(span);
+            }
+        } else if (node.nodeType === Node.ELEMENT_NODE && node.tagName !== "SCRIPT" && node.tagName !== "STYLE") {
+            Array.from(node.childNodes).forEach(highlightWords);
+        }
+    }
+
+    const rootElement = document.getElementById("content");
+
+    // 渲染一段正文:markdown -> 页面。
+    // 剪贴板、localStorage 恢复、VS Code 插件送来的文本都走这一条路。
+    function renderContent(text) {
+        if (!text) return;
+        processText(text);
+        highlightWords(rootElement);
+        document.querySelectorAll(".text-block").forEach(textBlock => {
+            textBlock.style.fontFamily = currentFont;
+        });
+        document.querySelectorAll("li").forEach(textBlock => {
+            textBlock.style.fontFamily = currentFont;
+        });
+        for (let element of document.getElementsByTagName("blockquote")) {
+            element.style.fontFamily = currentFont;
+        }
+    }
+
+    if (localStorage.getItem("text")) {
+        renderContent(localStorage.getItem("text"));
+        contentWrapper.scrollTo({
+            top: 0,
+            behavior: "instant"
+        });
+    }
+
+    function insertText(event = null, text = "") {
+        let input = document.createElement("textarea");
+        input.placeholder = "Please enter text...";
+        input.style.display = "block";
+        document.body.appendChild(input);
+        input.focus();
+
+
+        if (text) {
+            input.value = text;
+            setTimeout(() => {
+                confirmBtn.click();
+            }, 500);
+        } else {
+            // 监听粘贴事件, 一旦粘贴, 自动触发确认按钮
+            input.addEventListener("paste", function (event) {
+                setTimeout(() => {
+                    confirmBtn.click();
+                }, 500);
+            });
+        }
+
+        const confirmBtn = document.createElement("button");
+        confirmBtn.textContent = "Confirm";
+        confirmBtn.classList.add("confirm-btn");
+
+        confirmBtn.onclick = () => {
+            if (input.value.trim() === "") return;
+            const value = event && event.shiftKey ?
+                input.value.replace(/([,.])\s+/g, "$1\n").trim() :
+                input.value
+            // .replace(/^[1-9]\.\s/gm, "")
+            localStorage.setItem("text", value.replace(/\[(.*?)\]\(.*?\)/g, '$1'));
+            processText(value.replace(/\[(.*?)\]\(.*?\)/g, '$1'));
+            document.body.removeChild(input);
+            document.body.removeChild(confirmBtn);
+            highlightWords(rootElement);
+            document.querySelectorAll(".text-block").forEach(textBlock => {
+                textBlock.style.fontFamily = currentFont;
+            });
+            document.querySelectorAll("li").forEach(textBlock => {
+                textBlock.style.fontFamily = currentFont;
+            });
+            for (let element of document.getElementsByTagName("blockquote")) {
+                element.style.fontFamily = currentFont;
+            }
+            contentWrapper.scrollTo({
+                top: 0,
+                behavior: "instant"
+            });
+            setTimeout(() => {
+                // mermaid.initialize({startOnLoad: false, theme: "dark"});
+                const codeBlocks = document.querySelectorAll('pre code');
+                codeBlocks.forEach((block, index) => {
+                    const text = block.textContent.trim();
+                    // Check if the content looks like a Mermaid diagram
+                    if (text.startsWith('flowchart') || text.startsWith('graph') || text.startsWith('sequenceDiagram') || text.startsWith('classDiagram')) {
+                        // Create a div to hold the rendered diagram
+                        const diagramDiv = document.createElement('div');
+                        diagramDiv.id = `mermaid-diagram-${index}`;
+                        diagramDiv.className = 'mermaid';
+                        diagramDiv.style.backgroundColor = '#282c34';
+                        // 内容居中
+                        diagramDiv.style.display = 'flex';
+                        diagramDiv.style.justifyContent = 'center';
+                        diagramDiv.textContent = text;
+                        diagramDiv.addEventListener("click", () => {
+                            navigator.clipboard.writeText(text);
+                        });
+
+                        // 按钮按图类型分流(classDiagram → focus-class,其余 → focus-mermaid)
+                        const fsBtn = document.createElement('button');
+                        fsBtn.className = 'focus-btn';
+                        fsBtn.style.display = 'inline-block';
+                        fsBtn.style.marginBottom = '4px';
+                        fsBtn.style.marginLeft = '10px';
+                        fsBtn.style.padding = '4px 12px';
+                        fsBtn.style.backgroundColor = '#666666';
+                        fsBtn.style.color = '#fff';
+                        fsBtn.style.border = 'none';
+                        fsBtn.style.borderRadius = '2px';
+                        fsBtn.style.cursor = 'pointer';
+                        fsBtn.style.fontSize = '12px';
+                        fsBtn.textContent = 'focus';
+                        fsBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            openFocusForMermaid(text);
+                        });
+
+                        // Replace the <pre><code> with the new div
+                        block.parentElement.replaceWith(diagramDiv);
+                        // Insert buttons as siblings above the diagram
+                        diagramDiv.parentNode.insertBefore(fsBtn, diagramDiv);
+
+                        // Render the diagram
+                        if (window.mermaid) mermaid.init(undefined, `#mermaid-diagram-${index}`);
+                    }
+                });
+            }, 0)
+        };
+        document.body.appendChild(confirmBtn);
+    }
+
+    function escapeMarkdownHTML(markdown) {
+        return markdown.replace(/(`[^`]*`)|[<>]/g, (match, codeBlock) => {
+            if (codeBlock) {
+                return codeBlock; // 保持代码块不变
+            }
+            return match === '<' ? '&lt;' : '&gt;'; // 转义 < 和 >
+        });
+    }
+
+    function markdownTableToHTML(markdown) {
+        // Split the markdown into lines and trim whitespace
+        const lines = markdown.trim().split('\n').map(line => line.trim());
+
+        // Extract headers from the first line
+        const headers = lines[0].split('|')
+            .map(cell => cell.trim())
+            .filter(cell => cell !== '');
+
+        // Skip the separator line (second line)
+        // Process the data rows (starting from line 2)
+        const rows = lines.slice(2).map(line =>
+            line.split('|')
+                .map(cell => cell.trim())
+                .filter(cell => cell !== '')
+        );
+
+        // Create HTML table
+        let html = '<table border="1" style="border-collapse: collapse; width: 100%;">\n';
+
+        // Add header row
+        html += '  <thead>\n    <tr>\n';
+        headers.forEach(header => {
+            html += `      <th style="padding: 8px; text-align: left;">${header}</th>\n`;
+        });
+        html += '    </tr>\n  </thead>\n';
+
+        // Add body rows
+        html += '  <tbody>\n';
+        rows.forEach(row => {
+            html += '    <tr>\n';
+            row.forEach(cell => {
+                html += `      <td style="padding: 8px;cursor: pointer" onclick="playText(event, this.textContent, this)">${cell}</td>\n`;
+            });
+            html += '    </tr>\n';
+        });
+        html += '  </tbody>\n';
+        html += '</table>';
+
+        return html;
+    }
+
+    // mindmap 块:按行首 * 的个数分层显示(参考 mindmap.html)
+    //   * 0 级,** 1 级,*** 2 级……
+    // 一行里可能挤了两个节点:"** 正文口径*** decode_source_body",
+    // 行中出现的新一组星号(两个以上)另起一个节点
+    function splitMindmapLine(line) {
+        const text = String(line == null ? '' : line);
+        const nodes = [];
+        let i = 0;
+        let stars = 0;
+        // 行首连续的星号决定这一行的层级(和 mindmap.html 一样:星号数 - 1)
+        while (i < text.length && text[i] === '*') {
+            stars++;
+            i++;
+        }
+        let textStart = i;
+        while (i < text.length) {
+            if (text[i] === '*' && text[i + 1] === '*') {
+                let j = i;
+                while (j < text.length && text[j] === '*') j++;
+                const head = text.slice(textStart, i).trim();
+                if (head) nodes.push({ level: Math.max(0, stars - 1), text: head });
+                stars = j - i;
+                textStart = j;
+                i = j;
+            } else {
+                i++;
+            }
+        }
+        const tail = text.slice(textStart).trim();
+        if (tail) nodes.push({ level: Math.max(0, stars - 1), text: tail });
+        return nodes;
+    }
+
+    function buildMindmap(text) {
+        const container = document.createElement("div");
+        container.className = "mindmap-container";
+        const ul = document.createElement("ul");
+        String(text == null ? '' : text).split("\n").forEach(raw => {
+            const line = raw.trim();
+            if (!line) return;
+            splitMindmapLine(line).forEach(node => {
+                if (node.text === 'hr') {
+                    ul.appendChild(document.createElement('hr'));
+                    return;
+                }
+                const li = document.createElement('li');
+                li.className = 'mindmap-node node-level-' + Math.min(node.level, 4);
+                li.textContent = node.text;
+                li.title = '点击播放';
+                li.onclick = function (event) {
+                    playText(event, node.text, li);
+                };
+                ul.appendChild(li);
+                ul.appendChild(document.createElement('br'));
+            });
+        });
+        container.appendChild(ul);
+        return container;
+    }
+
+    // 代码块结束时的渲染:file-structure / data-snapshot / mindmap / 普通代码
+    function renderCodeBlock(contentDiv, codeLang, codeLines) {
+        if (codeLang === 'file-structure') {
+            const wrapper = document.createElement("div");
+            wrapper.className = "file-structure";
+            for (const raw of codeLines) {
+                if (!raw.trim()) continue;
+                const folderMatch = raw.match(/^(\s*)(?:.*?)(📂)\s+(.*)$/);
+                const fileMatch = !folderMatch && raw.match(/^(\s*)(?:.*?)(📃|🖊️)\s+(.*)$/);
+                const m = folderMatch || fileMatch;
+                const indent = m ? m[1] : raw.match(/^(\s*)/)[1];
+                if (m) {
+                    const marker = m[2];
+                    const text = m[3];
+                    const isFolder = folderMatch !== null;
+                    const el = document.createElement(isFolder ? "div" : "span");
+                    el.className = isFolder
+                        ? "file-structure-folder"
+                        : "file-structure-file";
+                    if (indent) el.style.paddingLeft = `${indent.length}ch`;
+                    el.textContent = `${marker} ${text}`;
+                    el.style.cursor = "pointer";
+                    el.title = "点击播放";
+                    el.onclick = function (event) {
+                        playText(event, el.textContent, el, true);
+                    };
+                    wrapper.appendChild(el);
+                } else {
+                    const el = document.createElement("span");
+                    el.className = "file-structure-path";
+                    if (indent) el.style.paddingLeft = `${indent.length}ch`;
+                    el.textContent = raw.trimEnd();
+                    wrapper.appendChild(el);
+                }
+            }
+            contentDiv.appendChild(wrapper);
+        } else if (codeLang === 'data-snapshot') {
+            const panel = buildDataSnapshot(codeLines.join("\n"));
+            contentDiv.appendChild(panel);
+            makeDraggable(panel);
+        } else if (codeLang === 'mindmap') {
+            contentDiv.appendChild(buildMindmap(codeLines.join("\n")));
+        } else {
+            const pre = document.createElement("pre");
+            const code = document.createElement("code");
+            code.className = `language-${codeLang}`;
+            code.textContent = codeLines.join("\n");
+            pre.appendChild(code);
+            contentDiv.appendChild(pre);
+            // hljs 走 CDN,加载不到就跳过高亮(别让整个代码块渲染挂掉)
+            if (window.hljs) hljs.highlightElement(code);
+        }
+    }
+
+    // JSON 字符串里出现裸换行是非法的(比如键写成
+    //   "requirement\n用户写下的那句需求" 时,编辑器把 \n 展开成了真的换行),
+    // JSON.parse 会直接报 "Bad control character in string literal"。
+    // 这里把字符串内部的裸控制字符转义回 \n / \r / \t。
+    function escapeJsonControlChars(text) {
+        const src = String(text == null ? "" : text);
+        let out = "";
+        let inString = false;
+        let escaped = false;
+        for (let i = 0; i < src.length; i++) {
+            const ch = src[i];
+            if (inString) {
+                if (escaped) {
+                    out += ch;
+                    escaped = false;
+                } else if (ch === "\\") {
+                    out += ch;
+                    escaped = true;
+                } else if (ch === '"') {
+                    out += ch;
+                    inString = false;
+                } else {
+                    const code = ch.charCodeAt(0);
+                    if (code < 0x20) {
+                        if (ch === "\n") out += "\\n";
+                        else if (ch === "\r") out += "\\r";
+                        else if (ch === "\t") out += "\\t";
+                        else out += "\\u" + code.toString(16).padStart(4, "0");
+                    } else {
+                        out += ch;
+                    }
+                }
+                continue;
+            }
+            if (ch === '"') inString = true;
+            out += ch;
+        }
+        return out;
+    }
+
+    // 宽松解析:先按标准 JSON 解析,失败再把字符串里的裸换行转义后重试
+    function parseJsonLoose(text) {
+        const src = String(text == null ? "" : text);
+        try {
+            return JSON.parse(src);
+        } catch (err) {
+            return JSON.parse(escapeJsonControlChars(src));
+        }
+    }
+
+    // 复制文本到剪贴板:优先 Clipboard API,
+    // 非安全上下文(file:// 之类)退回 execCommand
+    function copyTextToClipboard(text) {
+        return new Promise((resolve) => {
+            const fallback = () => {
+                try {
+                    const ta = document.createElement("textarea");
+                    ta.value = text;
+                    ta.style.position = "fixed";
+                    ta.style.left = "-9999px";
+                    ta.style.top = "0";
+                    document.body.appendChild(ta);
+                    ta.select();
+                    const ok = document.execCommand("copy");
+                    document.body.removeChild(ta);
+                    return !!ok;
+                } catch (e) {
+                    return false;
+                }
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => resolve(true)).catch(() => resolve(fallback()));
+            } else {
+                resolve(fallback());
+            }
+        });
+    }
+
+    // 让 data-snapshot 面板可以拖走:抓住头部拖 -> 变成浮动窗口
+    // (滚动正文时它停在原地,方便拖到流程图旁边对照着看),
+    // 双击头部 -> 回到原来的位置
+    function makeDraggable(el) {
+        const head = el.querySelector('.ds-head');
+        if (!head) return;
+        let dragging = false;
+        let startX = 0, startY = 0, startLeft = 0, startTop = 0;
+        let placeholder = null;
+
+        // 变成浮动窗口:固定到当前所在的位置,原位置留一个占位,正文不会往上跳
+        function toFloating() {
+            if (el.classList.contains('ds-floating')) return;
+            const rect = el.getBoundingClientRect();
+            // 原位置留一个占位,正文不会因为面板浮动而往上跳
+            placeholder = document.createElement("div");
+            placeholder.className = "ds-placeholder";
+            placeholder.style.height = (rect.height + 20) + "px";
+            if (el.parentNode) el.parentNode.insertBefore(placeholder, el);
+            // 挪到 body 下面:正文容器 .container 上有 backdrop-filter,
+            // 它会让 position:fixed 相对容器定位而不是相对视口,
+            // 面板会被甩到一边去(之前跳到右上角就是这个原因)
+            document.body.appendChild(el);
+            el.classList.add('ds-floating');
+            el.style.width = rect.width + 'px';
+            el.style.left = rect.left + 'px';
+            el.style.top = rect.top + 'px';
+        }
+
+        // 归位:回到正文流里
+        function backToFlow() {
+            if (!el.classList.contains('ds-floating')) return;
+            el.classList.remove('ds-floating');
+            el.style.width = "";
+            el.style.left = "";
+            el.style.top = "";
+            if (placeholder && placeholder.parentNode) {
+                placeholder.parentNode.insertBefore(el, placeholder);
+                placeholder.parentNode.removeChild(placeholder);
+            }
+            placeholder = null;
+        }
+
+        head.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0) return;   // 只响应左键
+            toFloating();
+            const rect = el.getBoundingClientRect();
+            dragging = true;
+            startX = e.clientX;
+            startY = e.clientY;
+            startLeft = rect.left;
+            startTop = rect.top;
+            try { head.setPointerCapture(e.pointerId); } catch (err) { }
+            e.preventDefault();   // 不要开始选文字
+        });
+
+        head.addEventListener("pointermove", (e) => {
+            if (!dragging) return;
+            let left = startLeft + (e.clientX - startX);
+            let top = startTop + (e.clientY - startY);
+            const w = el.offsetWidth || 300;
+            // 别整个拖出窗口(留一点边在屏幕内)
+            left = Math.max(60 - w, Math.min(left, window.innerWidth - 60));
+            top = Math.max(0, Math.min(top, window.innerHeight - 40));
+            el.style.left = left + "px";
+            el.style.top = top + "px";
+        });
+
+        const stopDrag = (e) => {
+            if (!dragging) return;
+            dragging = false;
+            try { head.releasePointerCapture(e.pointerId); } catch (err) { }
+        };
+        head.addEventListener("pointerup", stopDrag);
+        head.addEventListener("pointercancel", stopDrag);
+
+        // 双击头部 -> 归位
+        head.addEventListener("dblclick", (e) => {
+            e.preventDefault();
+            backToFlow();
+        });
+    }
+
+    // ```data-snapshot``` 块 -> 固定高度的元素,一次只显示一条快照,
+    // 底部有 Pre / Next 用来切换
+    function buildDataSnapshot(jsonText) {
+        let items = [];
+        try {
+            const data = parseJsonLoose(jsonText);
+            items = Array.isArray(data) ? data : (data ? [data] : []);
+        } catch (e) {
+            // 解析不了就把原文和错误一起显示出来,方便看出是哪一行的问题
+            const errBox = document.createElement("div");
+            errBox.className = "ds-error";
+            errBox.textContent = "JSON 解析失败: " + (e && e.message ? e.message : e);
+            const pre = document.createElement("pre");
+            const code = document.createElement("code");
+            code.className = "language-json";
+            code.textContent = jsonText;
+            pre.appendChild(code);
+            const box = document.createElement("div");
+            box.appendChild(errBox);
+            box.appendChild(pre);
+            return box;
+        }
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "data-snapshot";
+
+        const head = document.createElement("div");
+        head.className = "ds-head";
+        const idEl = document.createElement("span");
+        idEl.className = "ds-id";
+        const stepEl = document.createElement("span");
+        stepEl.className = "ds-step";
+        const posEl = document.createElement("span");
+        posEl.className = "ds-pos";
+        const dragHint = document.createElement("span");
+        dragHint.className = "ds-drag-hint";
+        dragHint.textContent = "⋮⋮ 拖动 / 双击归位";
+        head.appendChild(idEl);
+        head.appendChild(stepEl);
+        head.appendChild(posEl);
+        head.appendChild(dragHint);
+
+        const body = document.createElement("div");
+        body.className = "ds-body";
+
+        const foot = document.createElement("div");
+        foot.className = "ds-foot";
+        const prevBtn = document.createElement("button");
+        prevBtn.className = "ds-btn";
+        prevBtn.type = "button";
+        prevBtn.textContent = "Pre";
+        const nextBtn = document.createElement("button");
+        nextBtn.className = "ds-btn";
+        nextBtn.type = "button";
+        nextBtn.textContent = "Next";
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "ds-btn ds-btn-copy";
+        copyBtn.type = "button";
+        copyBtn.textContent = "Copy";
+        copyBtn.title = "复制当前这条快照的 JSON";
+        foot.appendChild(prevBtn);
+        foot.appendChild(nextBtn);
+        foot.appendChild(copyBtn);
+
+        wrapper.appendChild(head);
+        wrapper.appendChild(body);
+        wrapper.appendChild(foot);
+
+        // 一条快照的内容:id / step / 键值对
+        function renderItem(item) {
+            body.innerHTML = "";
+            const data = (item && typeof item === 'object' && item['data-snapshot'] && typeof item['data-snapshot'] === 'object')
+                ? item['data-snapshot']
+                : (item && typeof item === 'object' ? item : {});
+            const keys = Object.keys(data);
+            if (!keys.length) {
+                const empty = document.createElement("div");
+                empty.className = "ds-row";
+                const v = document.createElement("span");
+                v.className = "ds-val";
+                v.textContent = "(空)";
+                empty.appendChild(v);
+                body.appendChild(empty);
+                return;
+            }
+            keys.forEach(key => {
+                const row = document.createElement("div");
+                row.className = "ds-row";
+                const k = document.createElement("span");
+                k.className = "ds-key";
+                // 键里可以带 \n:"requirement\n用户写下的那句需求"
+                // 第一行是键名,后面的行是它的说明(显示得淡一点)
+                const keyLines = String(key).split("\n");
+                keyLines.forEach((kl, li) => {
+                    const line = document.createElement("span");
+                    // 说明行去掉行首空白(源码里缩进过的部分)
+                    line.textContent = li > 0 ? kl.trim() : kl;
+                    if (li > 0) line.className = "ds-key-desc";
+                    k.appendChild(line);
+                });
+                const v = document.createElement("span");
+                v.className = "ds-val";
+                const raw = data[key];
+                v.textContent = (raw === null || raw === undefined) ? "" : String(raw);
+                v.title = "点击播放";
+                v.onclick = function (event) {
+                    playText(event, v.textContent, v);
+                };
+                row.appendChild(k);
+                row.appendChild(v);
+                body.appendChild(row);
+            });
+        }
+
+        let index = 0;
+
+        function show(i) {
+            if (!items.length) return;
+            index = Math.max(0, Math.min(items.length - 1, i));
+            const item = items[index] || {};
+            idEl.textContent = item.id || "";
+            stepEl.textContent = item.step || "";
+            posEl.textContent = `${index + 1} / ${items.length}`;
+            prevBtn.disabled = index <= 0;
+            nextBtn.disabled = index >= items.length - 1;
+            renderItem(item);
+        }
+
+        prevBtn.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (index > 0) show(index - 1);
+        });
+        nextBtn.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (index < items.length - 1) show(index + 1);
+        });
+
+        // 复制当前这一条快照的 JSON(格式化后带缩进,方便贴回代码里)
+        copyBtn.addEventListener("click", (event) => {
+            event.stopPropagation();
+            const item = items[index];
+            if (item === undefined) return;
+            const text = JSON.stringify(item, null, 2);
+            copyTextToClipboard(text).then((ok) => {
+                copyBtn.textContent = ok ? "copied" : "复制失败";
+                setTimeout(() => {
+                    copyBtn.textContent = "Copy";
+                }, 800);
+            });
+        });
+
+        show(0);
+        return wrapper;
+    }
+
+    function processText(input) {
+        const contentDiv = document.getElementById("content");
+        contentDiv.innerHTML = "";
+        // 上一次渲染时拖出去的快照面板会留在 body 下,这里清掉,
+        // 免得变成删不掉的孤儿面板
+        document.querySelectorAll("body > .data-snapshot.ds-floating").forEach(el => el.remove());
+
+        const lines = input.split("\n");
+        let isInCodeBlock = false;
+        let codeLines = [];
+        let codeLang = "";
+        let isInList = false;
+        let list = []
+        let table = []
+        let tableRaw = []
+        let isInTable = false
+
+        lines.forEach((line, index) => {
+            // 代码块里的内容不参与表格/列表解析
+            // (否则 JSON 里的 "- xxx" 或 "|xxx|" 会被误判,那行还会从代码里丢掉)
+            if (isInCodeBlock) {
+                const trimmed = line.toString().trim();
+                // 结束围栏:``` 或者 ```mindmap 这种带语言名的也行
+                if (/^```\s*[\w-]*\s*$/.test(trimmed)) {
+                    isInCodeBlock = false;
+                    renderCodeBlock(contentDiv, codeLang, codeLines);
+                    return;
+                }
+                // 代码块里再出现的 ```xxx 忽略(和原来的行为一致)
+                if (!/^```/.test(trimmed)) codeLines.push(line);
+                return;
+            }
+
+            if (line.toString().trim().startsWith("|") && line.toString().trim().endsWith("|")) {
+                const rawLine = line.toString().trim();
+                // 将所有**xx**替换为<b>xx</b>
+                let processed = rawLine.replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")
+                // 将所有`xx`替换为<span class="code-span">xx</span>
+                processed = processed.replace(/`(.*?)`/g, "<span class=\"code-span\">$1</span>")
+                table.push(processed)
+                tableRaw.push(rawLine)
+                isInTable = true
+                return
+            }
+
+            if (isInTable) {
+                const div = document.createElement("div");
+                const focusBtn = document.createElement("button");
+                focusBtn.className = "focus-table-btn";
+                focusBtn.textContent = "Focus";
+                focusBtn.dataset.tableMd = tableRaw.join("\n");
+                div.appendChild(focusBtn);
+                div.insertAdjacentHTML("beforeend", markdownTableToHTML(table.join("\n")));
+                contentDiv.append(div)
+                isInTable = false
+                table = []
+                tableRaw = []
+            }
+
+            if (line.startsWith("- ") || line.startsWith("* ")) {
+                isInList = true;
+                line = line.replace(/[-*]/g, "");
+                list.push(line)
+                if (index !== lines.length - 1) return
+            }
+
+            if (isInList) {
+                const ul = document.createElement("ul");
+                const originalTextList = []
+                list.forEach(item => {
+                    const li = document.createElement("li");
+                    li.innerHTML = item;
+                    li.dataset.originalText = li.textContent
+                    originalTextList.push(li.textContent + (li.textContent.trim().endsWith(".") ? "" : ". "))
+                    li.onclick = function (event) {
+                        if (event.ctrlKey) {
+                            if (!autoPlay.checked) {
+                                playText(event, li.textContent, this, false, true);
+                            } else {
+                                playText(event, li.textContent, this, true);
+                            }
+                        } else {
+                            playText(event, li.textContent, this);
+                        }
+                    }
+                    ul.dataset.originalText = originalTextList.join("\n")
+                    ul.appendChild(li)
+                })
+                contentDiv.appendChild(ul)
+                list = []
+                isInList = false
+                if (index === lines.length) return
+            }
+
+            const codeBlockStart = line.toString().trim().match(/^```([\w-]*)/);
+            if (codeBlockStart) {
+                isInCodeBlock = true;
+                codeLang = codeBlockStart[1] || "plaintext";
+                codeLines = [];
+                return;
+            }
+
+            line = line.trim()
+                .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+                .replace(/`(.*?)`/g, "<span class=\"code-span\">$1</span>")
+                .replace(/[’]/g, "'");
+
+
+
+            if (line.startsWith("---")) {
+                const hr = document.createElement("hr");
+                contentDiv.appendChild(hr);
+                return;
+            }
+
+            if (line.startsWith("> ")) {
+                const quote = document.createElement("blockquote");
+                quote.innerHTML = line.substring(2);
+                // quote.style.cursor = "pointer";
+                quote.dataset.originalText = line;
+                quote.onclick = function (event) {
+                    playText(event, this.dataset.originalText, this);
+                }
+                contentDiv.appendChild(quote);
+                return;
+            }
+
+            const headingMatch = line.match(/^(#{1,5})\s+(.*)/);
+            if (headingMatch) {
+                const level = headingMatch[1].length;
+                let text = headingMatch[2];
+                const heading = document.createElement(`h${level}`);
+                heading.id = `heading-${index}`;
+                heading.classList.add('toc-target');
+                heading.style.cursor = "pointer";
+                heading.dataset.originalText = line + (line.trim().endsWith(".") ? "" : ". ");
+                heading.onclick = function (event) {
+                    playText(event, this.dataset.originalText, this);
+                }
+                heading.innerHTML = text;
+                contentDiv.appendChild(heading);
+                return;
+            }
+
+            const textBlock = document.createElement("div");
+            textBlock.classList.add("text-block");
+            textBlock.dataset.originalText = line;
+            if (line.trim() !== "" && !textBlock.dataset.originalText.trim().endsWith(".")) {
+                textBlock.dataset.originalText += ". ";
+            }
+            textBlock.onclick = function (event) {
+                if (event.ctrlKey) {
+                    if (!autoPlay.checked) {
+                        playText(event, this.dataset.originalText, this, false, true);
+                    } else {
+                        playText(event, this.dataset.originalText, this, true);
+                    }
+                } else if (event.altKey) {
+                    if (!textBlock.classList.contains("mask-container")) {
+                        textBlock.classList.add("mask-container")
+                    } else {
+                        textBlock.classList.remove("mask-container")
+                    }
+                } else {
+                    playText(event, this.dataset.originalText, this);
+                }
+            }
+            textBlock.innerHTML = line;
+            contentDiv.appendChild(textBlock);
+        });
+        setTimeout(() => {
+            document.querySelectorAll('pre').forEach(pre => {
+                const code = pre.querySelector("code")
+                const text = code.innerText
+                const button = document.createElement('button')
+                button.style.position = 'absolute'  // Add this
+                button.style.top = '10px'          // Add px unit
+                button.style.right = '10px'        // Simplify right position
+                button.style.padding = '5px'
+                button.style.zIndex = '100'
+                button.style.backgroundColor = '#666666'
+                button.innerText = 'copy'
+
+                button.addEventListener('click', function (e) {
+                    e.stopPropagation()
+                    navigator.clipboard.writeText(text)
+                    button.innerText = 'copied'
+                    setTimeout(() => {
+                        button.innerText = 'copy'
+                    }, 500)
+                })
+                pre.style.position = 'relative'
+                pre.appendChild(button)
+
+                // Add Focus button for dataflow code blocks (to the left of Copy)
+                if (code.className.includes('language-dataflow')) {
+                    const focusBtn = document.createElement('button');
+                    focusBtn.className = 'focus-dataflow-btn';
+                    focusBtn.style.position = 'absolute';
+                    focusBtn.style.top = '10px';
+                    focusBtn.style.right = '60px';
+                    focusBtn.style.padding = '5px';
+                    focusBtn.style.zIndex = '100';
+                    focusBtn.style.backgroundColor = '#666666';
+                    focusBtn.innerText = 'focus';
+                    focusBtn.addEventListener('click', function (e) {
+                        e.stopPropagation();
+                        openDataflowFocus(text);
+                    });
+                    pre.appendChild(focusBtn);
+                }
+
+                // Add Focus button for bilingual-json code blocks (to the left of Copy)
+                if (code.className.includes('language-bilingual-json')) {
+                    const focusBtn = document.createElement('button');
+                    focusBtn.className = 'focus-json-btn';
+                    focusBtn.style.position = 'absolute';
+                    focusBtn.style.top = '10px';
+                    focusBtn.style.right = '60px';
+                    focusBtn.style.padding = '5px';
+                    focusBtn.style.zIndex = '100';
+                    focusBtn.style.backgroundColor = '#666666';
+                    focusBtn.innerText = 'focus';
+                    focusBtn.addEventListener('click', function (e) {
+                        e.stopPropagation();
+                        openJsonFocus(text);
+                    });
+                    pre.appendChild(focusBtn);
+                }
+
+                // Add Focus button for options code blocks (to the left of Copy)
+                if (code.className.includes('language-options')) {
+                    const focusBtn = document.createElement('button');
+                    focusBtn.className = 'focus-options-btn';
+                    focusBtn.style.position = 'absolute';
+                    focusBtn.style.top = '10px';
+                    focusBtn.style.right = '60px';
+                    focusBtn.style.padding = '5px';
+                    focusBtn.style.zIndex = '100';
+                    focusBtn.style.backgroundColor = '#666666';
+                    focusBtn.innerText = 'focus';
+                    focusBtn.title = '在 options.html 里做题';
+                    focusBtn.addEventListener('click', function (e) {
+                        e.stopPropagation();
+                        // JSON 用 textContent 更保险(innerText 会按 CSS 规则处理空白)
+                        openOptionsFocus(code.textContent);
+                    });
+                    pre.appendChild(focusBtn);
+                }
+
+                // mermaid / classDiagram 的按钮由上方 mermaid.init 渲染循环统一处理(样式正确,且会真正渲染 SVG)
+            })
+        }, 100)
+        contentDiv.style.padding = "70px 20px 20px";
+        contentWrapper?.scrollIntoView({behavior: "smooth"});
+        renderTOC();
+    }
+
+    function renderTOC() {
+        const panel = document.getElementById('tocPanel');
+        const targets = document.querySelectorAll('#content .toc-target');
+        panel.innerHTML = '';
+
+        if (targets.length === 0) {
+            document.body.classList.remove('toc-open');
+            return;
+        }
+
+        targets.forEach((heading) => {
+            const level = parseInt(heading.tagName.substring(1), 10);
+            const entry = document.createElement('a');
+            entry.className = `toc-entry toc-level-${level}`;
+            entry.href = `#${heading.id}`;
+            entry.textContent = heading.textContent.trim();
+            entry.addEventListener('click', (e) => {
+                e.preventDefault();
+                heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+            panel.appendChild(entry);
+        });
+
+        if (localStorage.getItem('tocHidden') !== 'true') {
+            document.body.classList.add('toc-open');
+        }
+    }
+
+    const e2CheckBox = document.getElementById("e2CheckBox")
+    const ecCheckBox = document.getElementById("ecCheckBox")
+
+    const inputRepeatCount = document.getElementById("repeatCount")
+    const inputRepeatCount1 = document.getElementById("repeatCount1")
+
+    inputRepeatCount.value = localStorage.getItem("repeatCountReader") || 1;
+    inputRepeatCount1.value = localStorage.getItem("repeatCountReader1") || 3;
+
+    inputRepeatCount.addEventListener("change", (event) => {
+        localStorage.setItem("repeatCountReader", event.target.value);
+    })
+
+    inputRepeatCount1.addEventListener("change", (event) => {
+        localStorage.setItem("repeatCountReader1", event.target.value);
+    })
+
+    // Modified playText function for interleaved sentence repetition.
+    function playText(event, originalText, clickedElement, banContinuous = false, continueAnyway = false, playSelection = false) {
+        // 判断ALT键是否处于按下状态, 如果是则取消播放。
+        if (event.altKey || (!playSelection && window.getSelection().toString())) {
+            return;
+        }
+        if (selectionMode) {
+            isPlaying = false;
+            return;
+        }
+
+        if (isPlaying) {
+            speechSynthesis.cancel();
+        }
+        isPlaying = true;
+
+        // 将所有<b>XX</b>替换为XX
+        originalText = originalText.replace(/<b>(.*?)<\/b>/g, '$1');
+        // 将所有的<span class="code-span">XX</span>替换为XX
+        originalText = originalText.replace(/<span class="code-span">(.*?)<\/span>/g, '$1');
+
+        // Gather individual sentences from the clicked element and its subsequent siblings.
+        let sentences = [];
+        if (originalText && originalText.trim()) {
+            sentences.push(originalText.trim());
+        }
+        const autoPlayEnabled = autoPlay.checked;
+        if (continueAnyway || (autoPlayEnabled && clickedElement && !banContinuous)) {
+            let next = clickedElement.nextElementSibling;
+            // if(clickedElement.tag)
+            while (next) {
+                if (next.dataset && next.dataset.originalText) {
+                    const txt = next.dataset.originalText.trim();
+                    if (txt) sentences.push(txt);
+                }
+                next = next.nextElementSibling;
+            }
+        }
+
+        const repeatCount = parseInt(inputRepeatCount.value)
+
+
+        let finalText = ''; // Ensure finalText is initialized
+
+        if (autoPlayEnabled && !banContinuous) {//filter(sentence => !sentence.startsWith(">")).
+            if (ecCheckBox.checked) {
+                let tempSentence = ""
+                finalText = sentences.map((sentence, index) => {
+                    if (sentence.startsWith(">")) {
+                        const result = (ecCheckBox.checked ? `${tempSentence + sentence} ` : `${tempSentence + sentence + tempSentence} `)
+                            .repeat(repeatCount)
+                        tempSentence = ""
+                        return result;
+                    } else {
+                        tempSentence += sentence + " "
+                        return ""
+                    }
+                }).join('');
+            } else {
+                finalText = sentences.filter(sentence => !sentence.startsWith(">")).map(sentence => {
+                    if (sentence.trim().match(/[0-9]+\.$/) && sentence.trim().startsWith("#"))
+                        return ""
+                    else
+                        return `${sentence} `.repeat(repeatCount)
+                }).join('');
+            }
+            // console.log("Final Text1:", finalText)
+        } else {
+            if (repeatCount > 0 && sentences.length > 0) {
+                finalText = Array.from({length: repeatCount}, () => sentences.join(' ')).join(' ');
+            }
+            // console.log("Final Text2:", finalText)
+        }
+        if(smallTextOnly.checked){
+            const matches = [...finalText.matchAll(/<small>([^<]+)<\/small>/g)];
+            finalText = matches.map(m => e2CheckBox.checked ? `${m[1]}, ${m[1]}` : m[1]).join(', ');
+        } else {
+            finalText = (e2CheckBox.checked ? finalText.replace(/<small>([^<]+)<\/small>/g, '$1, $1') : finalText.replaceAll("<small>", ", ").replaceAll("</small>", ""))
+        }
+        finalText = finalText.replace(/【[^】]*】/g, '')
+        // 将所有<b>XX</b>替换为XX
+        finalText = finalText.replace(/<b>(.*?)<\/b>/g, '$1').replace(/\|.*?\|/g, '');
+        // 将所有的<span class="code-span">XX</span>替换为XX
+        finalText = finalText.replace(/<span class="code-span">(.*?)<\/span>/g, '$1');
+        finalText = finalText.replace(/[()#*<>`•\/🔹✅🚀🧠🔎❌]/g, " ").trim() + " ";
+        // 将列表序号1. 2. 3.修改为1, 2, 3,
+        finalText = finalText.replace(/(\d+)\./g, '$1, ');
+        finalText = finalText.replaceAll("&lt;", "").replaceAll("&gt;", "").replaceAll("_", " ")
+
+        if (doubleMode || tripleMode) {
+            finalText = finalText.replaceAll("—", ", ").replace(/([?!:;,.])\s+/g, "$1\n").trim().split("\n").map((line, index) => {
+                return `${line} `.repeat(tripleMode ? 3 : 2)
+            }).join("").replaceAll(". ", ", ")
+        }
+
+        // console.log("Final Text:", finalText)
+        const utterance = new SpeechSynthesisUtterance(finalText);
+        const hasCN = /[\u4e00-\u9fa5]/.test(finalText)
+        if (hideReadCheckbox.checked && !hasCN) {
+            utterance.voice = enVoice;
+            utterance.lang = "en-US";
+            utterance.rate = 1;
+        } else {
+            utterance.voice = currentVoice // hasCN? cnVoice : currentVoice;
+            utterance.rate = parseFloat(rateSlider.value);
+        }
+        //
+        utterance.onend = () => {
+            if (playSelection) {
+                isPlaying = false;
+            } else {
+                isPlaying = false;
+                if (!autoPlay.checked && hideReadCheckbox.checked && clickedElement) {
+                    clickedElement.style.visibility = "visible";
+                }
+            }
+        }
+        utterance.onboundary = (event) => {
+            // log the playing progress
+            // const { charIndex, elapsedTime } = event;
+            // const totalLength = finalText.length;
+            // const progress = ((charIndex / totalLength) * 100).toFixed(2);
+            // console.log(`Progress: ${progress}% | Char Index: ${charIndex} | Time Elapsed: ${elapsedTime}ms`);
+        };
+        utterance.onstart = () => {
+            if (!autoPlay.checked && hideReadCheckbox.checked && clickedElement) {
+                clickedElement.style.visibility = "hidden";
+            }
+        };
+        speechSynthesis.speak(utterance);
+    }
+
+    function stopText() {
+        speechSynthesis.cancel();
+        isPlaying = false;
+        if (autoPlay.checked) {
+            if (document.getElementById("btnAutoScroll").textContent === "Stop Scroll") {
+                cancelAnimationFrame(scrollAnimationId);
+                document.getElementById("btnAutoScroll").textContent = "Start Scroll";
+            }
+        }
+    }
+
+    let isPaused = false;
+    let currentText = null
+    let selectionMode = false
+
+    document.addEventListener("keyup", (event) => {
+        if (event.code === "KeyA" || event.code === "KeyS") {
+            selectionMode = false
+            if (event.code === "KeyA" || event.code === "KeyS") {
+                const selection = window.getSelection()
+                currentText = selection || currentText
+                if (currentText) {
+                    playText(event, `${currentText}, `.repeat(inputRepeatCount1.value), this)
+                }
+            }
+        }
+    })
+
+    // 监听快捷键Space, 按下后调用stopText
+    document.addEventListener("keydown", async (event) => {
+        // console.log("Keydown event:", event.code)
+        switch (event.code) {
+            case "KeyW":
+                if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+                    event.preventDefault();
+                    const sel = window.getSelection()?.toString().trim();
+                    if (sel) {
+                        sidePanel.contentWindow?.postMessage(
+                            { type: 'cn-en-append', content: sel },
+                            '*'
+                        );
+                    }
+                }
+                break
+            case "KeyE":
+                if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+                    event.preventDefault();
+                    const sel = window.getSelection()?.toString().trim();
+                    if (sel) {
+                        sidePanel.contentWindow?.postMessage(
+                            { type: 'cn-en-br', content: sel },
+                            '*'
+                        );
+                    }
+                }
+                break
+            case "KeyG":
+                Array.from(document.querySelectorAll(".text-block")).filter(textBlock => textBlock.textContent !== "").forEach(/** @param {HTMLElement} textBlock */textBlock => {
+                    console.log(textBlock.textContent)
+                    if (!textBlock.classList.contains("mask-container")) {
+                        textBlock.classList.add("mask-container")
+                        let nextElement = textBlock.nextElementSibling.tagName === "BLOCKQUOTE" ? textBlock.nextElementSibling : textBlock.nextElementSibling.nextElementSibling
+                        const tip = textBlock.textContent
+                            .replaceAll("(：", "")
+                            .replaceAll(")：", "").trim()
+                            .replace(/\[.*?\]/g, '')
+                            .replace(/[\u4e00-\u9fff]/g, "")
+                            .replace(/、/g, "")
+                            .split(" ").map(word => {
+                                const end = (word.endsWith(",") ? "," : (word.endsWith(".") ? "." : (word.endsWith("?") ? "?" : (word.endsWith("!") ? "!" : (word.endsWith("!") ? "!" : (word.endsWith(":") ? ":" : ""))))))
+                                return ["...", "the", "...,", "and"]
+                                    .includes(word) ? word : (word[0] || "") + (word.length <= 2 ? (word[1] || "") : (end ? word.length - 1 : word.length) + end)
+                            })
+                            .join(" ")
+                        nextElement.innerHTML = `${nextElement.textContent}<br>${tip}`
+                    } else {
+                        textBlock.classList.remove("mask-container")
+                        let nextElement = textBlock.nextElementSibling
+
+                        if (nextElement.tagName !== "BLOCKQUOTE") {
+                            nextElement = nextElement.nextElementSibling
+                        }
+                        nextElement.textContent = nextElement.innerHTML.split("<br>")[0]
+                    }
+                })
+                break
+            case "KeyQ":
+                if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+                    event.preventDefault();
+                    const sel = window.getSelection()?.toString().trim();
+                    if (sel) {
+                        sidePanel.contentWindow?.postMessage(
+                            { type: 'cn-en-q', content: sel },
+                            '*'
+                        );
+                    }
+                }
+                break
+            case "KeyR":
+                playText(event, window.getSelection().toString(), null, false, false, true)
+                break
+            case "KeyS":
+                selectionMode = true
+                break
+            case "KeyB":
+                // get the text from the pasteboard
+                const comments = (await getClipboardText()).split("\n")
+                    .filter(t => t.trim() !== "" && t.trim().length > 20 && !t.trim().startsWith("@")).map(t =>
+                        t.trim().endsWith(".") ? t : `${t.trim()}.`
+                    )
+                containerAnim.style.display = "flex"
+                fetch("https://next-reader-psi.vercel.app/api/translate", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        text: `${comments.join("\n")}`,
+                        targetLang: event.altKey ? "EN" : "ZH"
+                    }),
+                }).then(response => response.json()).then(data => {
+                    let result = []
+                    const translatedTextArray = data.text.split("\n")
+                    for (let i = 0; i < translatedTextArray.length; i++) {
+                        if (!event.shiftKey) {
+                            result.push(comments[i] + "\n> " + translatedTextArray[i] + "\n")
+                        } else {
+                            result.push(translatedTextArray[i] + "\n> " + comments[i] + "\n")
+                        }
+                    }
+                    containerAnim.style.display = "none"
+                    insertText(event, result.join("\n").trim())
+                }).catch(error => {
+                    containerAnim.style.display = "none"
+                    console.error(error);
+                })
+                break
+            case "KeyY":
+                const selection = window.getSelection()
+                currentText = selection || currentText
+                if (currentText) {
+                    playText(event, `${currentText}, `.repeat(3), this)
+                }
+                break
+            case "KeyT":
+                event.preventDefault()
+                containerAnim.style.display = "flex"
+                // get the text from the pasteboard
+                let text = await getClipboardText();
+                // 将所有"数字序号."转换为"数字序号:"
+                text = text.split("\n").map(s => (s.startsWith("- ") || s.startsWith("* ")) ? s.substring(2) : s).join("\n")
+                text = text.replace(/(\d+)\./g, '$1:').replaceAll("\n", "");
+                // [.,]
+                let textArray = text.trim().split(!event.altKey ? /(?<=[.?])\s+/ : /(?<=[，。？])/).filter(s =>
+                    // s不为空且不是1. 2. 3. 之类的序号
+                    s.trim()
+                )
+                if (event.altKey) {
+                    textArray = textArray.map(text => text.replace(/\r/g, ''))
+                }
+                // 遍历textArea, 找出单个单词的元素(trim后没有空格), 将它并入到上一个元素中:
+                if (!event.altKey) {
+                    for (let i = 0; i < textArray.length; i++) {
+                        const element = textArray[i];
+                        if (!element.trim().includes(' ')) {
+                            if (i > 0) {
+                                textArray[i - 1] += element;
+                                textArray.splice(i, 1);
+                                i--;
+                            }
+                        } else if (element.trim().includes("e.g.,")) {
+                            textArray[i] += textArray[i + 1];
+                            textArray.splice(i + 1, 1);
+                            i++;
+                        }
+                    }
+                }
+
+                text = textArray.join('\n')
+                const url = "https://next-reader-psi.vercel.app/api/translate"
+                const data = {
+                    text: `${text}`,
+                    targetLang: !event.altKey ? "ZH" : "EN"
+                }
+                fetch(url, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify(data),
+                }).then(response => response.json()).then(data => {
+                    let result = []
+                    const translatedTextArray = data.text.split("\n")
+                    for (let i = 0; i < translatedTextArray.length; i++) {
+                        if (!event.shiftKey) {
+                            result.push(textArray[i] + "\n> " + translatedTextArray[i] + "\n")
+                        } else {
+                            result.push(translatedTextArray[i] + "\n> " + textArray[i] + "\n")
+                        }
+                    }
+                    containerAnim.style.display = "none"
+                    insertText(event, result.join("\n").trim())
+                }).catch(error => {
+                    containerAnim.style.display = "none"
+                    console.error(error);
+                })
+                break
+            case "Space":
+                event.preventDefault()
+                stopText();
+                if (autoPlay.checked) {
+                    if (document.getElementById("btnAutoScroll").textContent === "Stop Scroll") {
+                        cancelAnimationFrame(scrollAnimationId);
+                        document.getElementById("btnAutoScroll").textContent = "Start Scroll";
+                    }
+                }
+                break;
+            case "KeyV": // 打开或关闭Auto Play
+                // autoPlay.checked = !autoPlay.checked;
+                insertText(event)
+                break;
+            case "KeyD":
+                event.preventDefault()
+                if (!isPaused && isPlaying) {
+                    isPaused = true
+                    window.speechSynthesis.pause()
+                } else {
+                    isPaused = false
+                    window.speechSynthesis.resume()
+                }
+                break
+            case "Digit2":
+                doubleMode = !doubleMode
+                soundFX.play()
+                break
+            case "Digit3":
+                tripleMode = !tripleMode
+                soundFX.play()
+                break
+        }
+    });
+
+    // document.addEventListener("DOMContentLoaded", () => {
+    //     hljs.highlightAll();
+    // });
+
+    // 监听页面退出或刷新
+    window.addEventListener("beforeunload", (event) => {
+        // 停止播放
+        stopText();
+        // 停止自动滚动
+        if (autoPlay.checked) {
+            if (document.getElementById("btnAutoScroll").textContent === "Stop Scroll") {
+                cancelAnimationFrame(scrollAnimationId);
+                document.getElementById("btnAutoScroll").textContent = "Start Scroll";
+            }
+        }
+    });
+
+    const container = document.querySelector(".container");
+
+    const sliderBlur = document.getElementById("blur-slider1");
+    sliderBlur.value = localStorage.getItem("blur") || 0;
+    sliderBlur.addEventListener("input", (event) => {
+        const blur = event.target.value;
+        localStorage.setItem("blur", blur);
+        container.style.backdropFilter = `blur(${blur}px)`;
+    });
+
+    const slider = document.getElementById("opacity-slider");
+    if (localStorage.getItem("opacity")) {
+        slider.value = localStorage.getItem("opacity");
+        container.style.background = `rgba(43,43,43, ${slider.value})`;
+    }
+    slider.addEventListener("input", (event) => {
+        const opacity = event.target.value;
+        localStorage.setItem("opacity", opacity);
+        container.style.background = `rgba(43,43,43, ${opacity})`;
+    });
+
+    async function getClipboardText() {
+        try {
+            if (!navigator.clipboard) {
+                throw new Error("Clipboard API not supported");
+            }
+            const permission = await navigator.permissions.query({name: "clipboard-read"});
+            if (permission.state === "denied") {
+                throw new Error("Clipboard permission denied");
+            }
+            const text = await navigator.clipboard.readText();
+            return text;
+        } catch (error) {
+            console.error("Failed to read clipboard text:", error);
+            return null;
+        }
+    }
+
+    // mermaid 走 CDN,断网/被墙时可能加载不到;没有它也要让页面其余部分正常跑
+    if (window.mermaid) mermaid.initialize({startOnLoad: false, theme: "dark"});
+
+    // Frame elements referenced by click handlers registered below — must be
+    // initialized BEFORE the forEach below, because mermaid.init() inside that
+    // loop yields to the event loop and a click can fire before subsequent
+    // const declarations run.
+    const sidePanel = document.getElementById('sidePanel');
+    const focusTableFrame = document.getElementById('focusTableFrame');
+    const focusDataflowFrame = document.getElementById('focusDataflowFrame');
+    const focusMermaidFrame = document.getElementById('focusMermaidFrame');
+    const focusClassFrame = document.getElementById('focusClassFrame');
+    const focusJsonFrame = document.getElementById('focusJsonFrame');
+    const focusOptionsFrame = document.getElementById('focusOptionsFrame');
+
+    const codeBlocks = document.querySelectorAll('pre code');
+    codeBlocks.forEach((block, index) => {
+        const text = block.textContent.trim();
+        // Check if the content looks like a Mermaid diagram
+        if (text.startsWith('flowchart') || text.startsWith('graph') || text.startsWith('sequenceDiagram') || text.startsWith('classDiagram')) {
+            // Create a div to hold the rendered diagram
+            const diagramDiv = document.createElement('div');
+            diagramDiv.id = `mermaid-diagram-${index}`;
+            diagramDiv.className = 'mermaid';
+            diagramDiv.style.backgroundColor = '#282c34';
+            // 内容居中
+            diagramDiv.style.display = 'flex';
+            diagramDiv.style.justifyContent = 'center';
+            diagramDiv.textContent = text;
+            diagramDiv.addEventListener("click", () => {
+                navigator.clipboard.writeText(text)
+            })
+
+            // Add Fullscreen button as a sibling above the diagram.
+            // We do NOT append the button to diagramDiv because mermaid (sync or
+            // async) replaces diagramDiv.innerHTML with the rendered SVG, which
+            // would destroy any child button. Keeping it as a sibling in the
+            // document flow means the button survives the replacement.
+            const fsBtn = document.createElement('button');
+            fsBtn.className = 'focus-btn';
+            fsBtn.style.display = 'inline-block';
+            fsBtn.style.marginBottom = '4px';
+            fsBtn.style.padding = '4px 12px';
+            fsBtn.style.backgroundColor = '#666666';
+            fsBtn.style.color = '#fff';
+            fsBtn.style.border = 'none';
+            fsBtn.style.borderRadius = '2px';
+            fsBtn.style.cursor = 'pointer';
+            fsBtn.style.fontSize = '12px';
+            fsBtn.textContent = 'focus';
+            fsBtn.style.marginLeft = '10px'
+            fsBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                openFocusForMermaid(text);
+            });
+
+            // Replace the <pre><code> with the new div
+            block.parentElement.replaceWith(diagramDiv);
+            // Insert buttons as siblings above the diagram
+            diagramDiv.parentNode.insertBefore(fsBtn, diagramDiv);
+
+            // Render the diagram
+            if (window.mermaid) mermaid.init(undefined, `#mermaid-diagram-${index}`);
+        }
+    });
+
+    function sendTableToFocusFrame(md) {
+        focusTableFrame.contentWindow?.postMessage(
+            { type: 'focus-table-load', content: md },
+            '*'
+        );
+    }
+
+    function sendDataflowToFocusFrame(text) {
+        focusDataflowFrame.contentWindow?.postMessage(
+            { type: 'focus-dataflow-load', content: text },
+            '*'
+        );
+    }
+
+    function sendMermaidToFocusFrame(code) {
+        focusMermaidFrame.contentWindow?.postMessage(
+            { type: 'focus-mermaid-load', content: code },
+            '*'
+        );
+    }
+
+    function sendClassToFocusFrame(code) {
+        focusClassFrame.contentWindow?.postMessage(
+            { type: 'focus-class-load', content: code },
+            '*'
+        );
+    }
+
+    function sendJsonToFocusFrame(content) {
+        focusJsonFrame.contentWindow?.postMessage(
+            { type: 'focus-json-load', content: content },
+            '*'
+        );
+    }
+
+    function sendOptionsToFocusFrame(content) {
+        focusOptionsFrame.contentWindow?.postMessage(
+            { type: 'focus-options-load', content: content },
+            '*'
+        );
+    }
+
+    // ```options``` 代码块 → options.html 子窗口,显示对应的选择题
+    function openOptionsFocus(content) {
+        if (focusOptionsFrame.dataset.loaded !== 'true') {
+            focusOptionsFrame.addEventListener('load', () => {
+                focusOptionsFrame.dataset.loaded = 'true';
+                sendOptionsToFocusFrame(content);
+            }, { once: true });
+            focusOptionsFrame.src = FOCUS_OPTIONS_URL;
+        } else {
+            sendOptionsToFocusFrame(content);
+        }
+        focusOptionsFrame.classList.add('shown');
+    }
+
+    function openDataflowFocus(text) {
+        if (focusDataflowFrame.dataset.loaded !== 'true') {
+            focusDataflowFrame.addEventListener('load', () => {
+                focusDataflowFrame.dataset.loaded = 'true';
+                sendDataflowToFocusFrame(text);
+            }, { once: true });
+            focusDataflowFrame.src = FOCUS_DATAFLOW_URL;
+        } else {
+            sendDataflowToFocusFrame(text);
+        }
+        focusDataflowFrame.classList.add('shown');
+    }
+
+    function openMermaidFocus(code) {
+        if (focusMermaidFrame.dataset.loaded !== 'true') {
+            focusMermaidFrame.addEventListener('load', () => {
+                focusMermaidFrame.dataset.loaded = 'true';
+                sendMermaidToFocusFrame(code);
+            }, { once: true });
+            focusMermaidFrame.src = FOCUS_MERMAID_URL;
+        } else {
+            sendMermaidToFocusFrame(code);
+        }
+        focusMermaidFrame.classList.add('shown');
+    }
+
+    // 图上只有一个按钮,点的时候按图类型分流:
+    // classDiagram → focus-class.html(可翻 class、可朗读成员讲解)
+    // 其它(flowchart / graph / sequenceDiagram …)→ focus-mermaid.html
+    function openFocusForMermaid(code) {
+        if (String(code || '').trim().startsWith('classDiagram')) {
+            openClassFocus(code);
+        } else {
+            openMermaidFocus(code);
+        }
+    }
+
+    async function openClassFocus(code) {
+        // 不再写剪贴板:postMessage 是唯一的传递通道,写剪贴板会污染父页面
+        // 的剪贴板,触发 reader.html 顶层 message 监听器把整页替换成类图源码。
+        if (focusClassFrame.dataset.loaded !== 'true') {
+            focusClassFrame.addEventListener('load', () => {
+                focusClassFrame.dataset.loaded = 'true';
+                setTimeout(() => sendClassToFocusFrame(code), 100);
+            }, { once: true });
+            focusClassFrame.src = FOCUS_CLASS_URL;
+        } else {
+            sendClassToFocusFrame(code);
+        }
+        focusClassFrame.classList.add('shown');
+    }
+
+    function openJsonFocus(content) {
+        if (focusJsonFrame.dataset.loaded !== 'true') {
+            focusJsonFrame.addEventListener('load', () => {
+                focusJsonFrame.dataset.loaded = 'true';
+                sendJsonToFocusFrame(content);
+            }, { once: true });
+            focusJsonFrame.src = FOCUS_JSON_URL;
+        } else {
+            sendJsonToFocusFrame(content);
+        }
+        focusJsonFrame.classList.add('shown');
+    }
+
+    document.getElementById('content').addEventListener('click', (e) => {
+        const btn = e.target.closest('.focus-table-btn');
+        if (!btn) return;
+        const md = btn.dataset.tableMd || '';
+        if (!md) return;
+
+        if (focusTableFrame.dataset.loaded !== 'true') {
+            focusTableFrame.addEventListener('load', () => {
+                focusTableFrame.dataset.loaded = 'true';
+                sendTableToFocusFrame(md);
+            }, { once: true });
+            focusTableFrame.src = FOCUS_TABLE_URL;
+        } else {
+            sendTableToFocusFrame(md);
+        }
+
+        focusTableFrame.classList.add('shown');
+    });
+
+    window.addEventListener('message', (e) => {
+        const data = e.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'reader-render') {
+            // 外部宿主(VS Code 插件等)直接把 markdown 文本送进来渲染
+            renderContent(typeof data.text === 'string' ? data.text : '');
+        } else if (data.type === 'focus-table-close') {
+            focusTableFrame.classList.remove('shown');
+        } else if (data.type === 'focus-dataflow-close') {
+            focusDataflowFrame.classList.remove('shown');
+        } else if (data.type === 'focus-mermaid-close') {
+            focusMermaidFrame.classList.remove('shown');
+        } else if (data.type === 'focus-class-close') {
+            focusClassFrame.classList.remove('shown');
+        } else if (data.type === 'focus-json-close') {
+            focusJsonFrame.classList.remove('shown');
+        } else if (data.type === 'focus-options-close') {
+            focusOptionsFrame.classList.remove('shown');
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyO') {
+            e.preventDefault();
+            const shown = sidePanel.classList.toggle('shown');
+            document.body.classList.toggle('side-panel-open', shown);
+        }
+    });
+</script>
+</body>
+
+

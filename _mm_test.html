@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>mm test</title></head>
+<body>
+<pre id="out">running...</pre>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script>
+const cases = [
+    ['纯文本', 'flowchart TD\nA["hello"] --> B["world"]'],
+    ['标签内含 ~x~', 'flowchart TD\nA["a ~b~ c"] --> B["world"]'],
+    ['标签内含 ~x~~', 'flowchart TD\nA["a ~b~~ c"] --> B["world"]'],
+    ['标签内含 ~~x~~', 'flowchart TD\nA["a ~~b~~ c"] --> B["world"]'],
+    ['裸标签含 ~x~', 'flowchart TD\nA[~b~] --> B["world"]'],
+    ['裸标签含 ~x~~', 'flowchart TD\nA[~b~~] --> B["world"]'],
+    ['行尾链接文字', 'flowchart TD\nA["x"] -->|"读 .env"| B["BASE_URL / MODEL / A"]'],
+    ['行尾链接文字带~', 'flowchart TD\nA["x"] -->|"读 ~.env~"| B["BASE_URL"]'],
+    ['真实报错场景', 'flowchart TD\nA["配置"] --> B["BASE_URL / MODEL / API_KEY"]\nC["读 .env"] --> D["env"]'],
+];
+const lines = [];
+window.addEventListener('load', async () => {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose',
+        flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' } });
+    for (const [name, src] of cases) {
+        let r;
+        try {
+            await mermaid.parse(src);
+            r = 'PARSE OK';
+        } catch (e) {
+            r = 'PARSE FAIL: ' + String(e && e.message || e).split('\n').slice(0,3).join(' | ');
+        }
+        lines.push(name.padEnd(20) + ' => ' + r);
+    }
+    document.getElementById('out').textContent = lines.join('\n');
+});
+</script>
+</body></html>
