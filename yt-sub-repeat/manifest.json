@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "YT Sub Repeat",
+  "version": "0.1.0",
+  "description": "在 YouTube 上把字幕按标点切句，每句自动回退重播两遍。",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage"],
+  "host_permissions": ["*://*.youtube.com/*", "*://video.google.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": { "default_popup": "popup.html", "default_title": "YT Sub Repeat" },
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["lib/caption-split.js", "lib/replay-state.js", "lib/track-match.js", "lib/timedtext.js", "lib/caption-observer.js", "content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

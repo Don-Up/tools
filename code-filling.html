@@ -513,8 +513,13 @@
         codeElement.querySelectorAll('input').forEach((input, index) => {
             input.placeholder = input.placeholder.trim();
 
-            const length = input.placeholder.length;
-            let width = Math.max(length * 12, 40);
+            // CJK characters are wider than ASCII; give them more width
+            const cjkRegex = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+            let width = 0;
+            for (const ch of input.placeholder) {
+                width += cjkRegex.test(ch) ? 20 : 12;
+            }
+            width = Math.max(width, 40);
             width = Math.min(width, 500);
             input.style.width = width + 'px';
 
@@ -788,7 +793,7 @@
                     input.value = placeholderValue;
                     input.dataset.charIndex = placeholderValue.length;
                     input.className = 'orange';
-                }, 600);
+                }, 300);
             });
 
             input.addEventListener('mouseup', () => {

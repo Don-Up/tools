@@ -21,6 +21,7 @@ export interface ReadAloudSettings {
     highlightOpacity: number;   // 高亮不透明度
     filterChinese: boolean;     // 朗读时过滤中文
     filterChars: string;        // 朗读时要替换成空字符的字符,多个用英文逗号分开
+    replaceChars: string;       // 朗读时的字符替换规则,多条用英文逗号分开,例如 //_*, &&_^
     mouseReadKey: string;       // 鼠标朗读键: 'middle' | 'right' | 'none'
     showCurrentWord: boolean;   // 视口中间显示当前英文单词
     doubleSentence: boolean;    // 复读:断句后每句念两遍
@@ -40,6 +41,7 @@ export const DEFAULT_SETTINGS: ReadAloudSettings = {
     highlightOpacity: 0.5,
     filterChinese: false,
     filterChars: '',
+    replaceChars: '',
     mouseReadKey: 'middle',
     showCurrentWord: false,
     doubleSentence: false,

@@ -112,6 +112,18 @@ export class ReadAloudSettingTab extends PluginSettingTab {
             );
 
         new Setting(containerEl)
+            .setName('替换字符')
+            .setDesc('朗读前把某些字符换成别的字符。多条规则用英文逗号分开,规则里"要替换的"和"换成什么"用下划线隔开,例如://_*, &&_^ 表示把所有 // 换成 *、把所有 && 换成 ^。想替换的就是下划线时可以用 =>,例如:_=>, &=>^。留空就是不替换。')
+            .addText((t) =>
+                t.setPlaceholder('//_*, &&_^')
+                    .setValue(this.plugin.settings.replaceChars)
+                    .onChange(async (v) => {
+                        this.plugin.settings.replaceChars = v;
+                        await this.plugin.saveSettings();
+                    })
+            );
+
+        new Setting(containerEl)
             .setName('复读')
             .setDesc('按英文句号/问号/感叹号/分号断句,每个句子念两遍')
             .addToggle((t) =>

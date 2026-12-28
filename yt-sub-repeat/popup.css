@@ -1,0 +1,118 @@
+/* YT Sub Repeat popup 样式。
+   .switch / .slider 抄自 yt-sub-color/popup.css(配色改成深色底)。 */
+
+body {
+    width: 260px;
+    margin: 0;
+    font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #1e1e1e;
+    color: #e0e0e0;
+}
+
+.container {
+    padding: 12px 14px;
+}
+
+h3 {
+    margin: 0 0 10px;
+    font-size: 14px;
+}
+
+.option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.option-label {
+    font-size: 13px;
+}
+
+.switch {
+    position: relative;
+    display: inline-block;
+    width: 40px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+.switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: #555;
+    transition: 0.2s;
+    border-radius: 20px;
+}
+
+.slider:before {
+    position: absolute;
+    content: "";
+    height: 16px;
+    width: 16px;
+    left: 2px;
+    bottom: 2px;
+    background-color: white;
+    transition: 0.2s;
+    border-radius: 50%;
+}
+
+input:checked + .slider {
+    background-color: #065fd4;
+}
+
+input:checked + .slider:before {
+    transform: translateX(20px);
+}
+
+.field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.field label {
+    font-size: 12px;
+    color: #bbb;
+}
+
+.field select,
+.field input {
+    background: #252525;
+    color: #cfd8dc;
+    border: 1px solid #444;
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-family: inherit;
+    font-size: 12px;
+}
+
+.field input {
+    width: 70px;
+}
+
+.status {
+    margin-top: 10px;
+    font-size: 12px;
+    color: #888;
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+.hint {
+    margin: 6px 0 0;
+    font-size: 11px;
+    color: #666;
+}

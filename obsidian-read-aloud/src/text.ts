@@ -54,6 +54,53 @@ export function removeFilterChars(text: string, list: string): string {
     return t;
 }
 
+// 解析「字符替换」设置。
+// 多条规则用英文逗号分开,每条规则里"要替换的"和"换成什么"用下划线隔开:
+//   //_*, &&_^   →  把所有 // 换成 *,把所有 && 换成 ^
+// 下划线不好写(比如想替换的就是下划线)时,可以用 => :
+//   _=>, &=>^
+// 不用正则,免得用户填的 [ ] \ 这类字符被当成正则语法。
+export interface ReplaceRule {
+    from: string;
+    to: string;
+}
+
+export function parseReplaceRules(spec: string): ReplaceRule[] {
+    const rules: ReplaceRule[] = [];
+    for (const raw of String(spec || '').split(',')) {
+        // 只去掉前面的空格,后面的空格可能是要替换成的字符,不能丢
+        const item = raw.replace(/^\s+/, '');
+        if (!item) continue;
+        let from = '';
+        let to = '';
+        const arrow = item.indexOf('=>');
+        if (arrow > 0) {
+            from = item.slice(0, arrow).replace(/\s+$/, '');
+            to = item.slice(arrow + 2);
+        } else {
+            const u = item.indexOf('_');
+            if (u > 0) {
+                from = item.slice(0, u).replace(/\s+$/, '');
+                to = item.slice(u + 1);
+            }
+        }
+        if (!from) continue; // 没写清楚要替换什么,这条跳过
+        rules.push({ from, to });
+    }
+    return rules;
+}
+
+// 按规则做替换,按填的先后顺序一条一条来。
+// 用 split/join 做字面替换,用户填的字符不会被当成正则。
+export function applyReplacements(text: string, rules: ReplaceRule[]): string {
+    let t = String(text || '');
+    for (const r of rules) {
+        if (!r.from) continue;
+        t = t.split(r.from).join(r.to);
+    }
+    return t;
+}
+
 // 以英文句号/问号/感叹号/分号切句。
 // 这些标点后面必须紧跟空白、或者已经到文本末尾了,才算句末 ——
 // 这样 "3.14" 里的点不会被误当成句号("Dr." 这种缩写还是会切,无所谓)。
@@ -112,12 +159,13 @@ export function stripMarkdown(md: string): string {
     return t;
 }
 
-// 拿到真正要念的文本:去标记 → 滤中文 → 滤自定义字符 → 断句复读
+// 拿到真正要念的文本:去标记 → 滤中文 → 滤自定义字符 → 字符替换 → 断句复读
 export function prepareText(raw: string, s: ReadAloudSettings, isPlain = false): string {
     let t = isPlain ? String(raw || '').replace(/\s+/g, ' ').trim() : stripMarkdown(raw);
     if (!t) return '';
     if (s.filterChinese) t = filterChineseText(t);
     if (s.filterChars) t = removeFilterChars(t, s.filterChars);
+    if (s.replaceChars) t = applyReplacements(t, parseReplaceRules(s.replaceChars));
     if (!t) return '';
     if (s.doubleSentence) t = repeatSentences(t);
     return t;

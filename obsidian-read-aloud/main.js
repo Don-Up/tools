@@ -43,6 +43,7 @@ var DEFAULT_SETTINGS = {
   highlightOpacity: 0.5,
   filterChinese: false,
   filterChars: "",
+  replaceChars: "",
   mouseReadKey: "middle",
   showCurrentWord: false,
   doubleSentence: false,
@@ -72,6 +73,37 @@ function removeFilterChars(text, list) {
   const items = String(list || "").split(",").map((s) => s.trim()).filter((s) => s.length > 0);
   for (const item of items) {
     t = t.split(item).join("");
+  }
+  return t;
+}
+function parseReplaceRules(spec) {
+  const rules = [];
+  for (const raw of String(spec || "").split(",")) {
+    const item = raw.replace(/^\s+/, "");
+    if (!item) continue;
+    let from = "";
+    let to = "";
+    const arrow = item.indexOf("=>");
+    if (arrow > 0) {
+      from = item.slice(0, arrow).replace(/\s+$/, "");
+      to = item.slice(arrow + 2);
+    } else {
+      const u = item.indexOf("_");
+      if (u > 0) {
+        from = item.slice(0, u).replace(/\s+$/, "");
+        to = item.slice(u + 1);
+      }
+    }
+    if (!from) continue;
+    rules.push({ from, to });
+  }
+  return rules;
+}
+function applyReplacements(text, rules) {
+  let t = String(text || "");
+  for (const r of rules) {
+    if (!r.from) continue;
+    t = t.split(r.from).join(r.to);
   }
   return t;
 }
@@ -129,6 +161,7 @@ function prepareText(raw, s, isPlain = false) {
   if (!t) return "";
   if (s.filterChinese) t = filterChineseText(t);
   if (s.filterChars) t = removeFilterChars(t, s.filterChars);
+  if (s.replaceChars) t = applyReplacements(t, parseReplaceRules(s.replaceChars));
   if (!t) return "";
   if (s.doubleSentence) t = repeatSentences(t);
   return t;
@@ -1555,6 +1588,12 @@ var ReadAloudSettingTab = class extends import_obsidian.PluginSettingTab {
     new import_obsidian.Setting(containerEl).setName("\u8FC7\u6EE4\u5B57\u7B26").setDesc("\u6717\u8BFB\u524D\u628A\u8FD9\u4E9B\u5B57\u7B26\u66FF\u6362\u6210\u7A7A\u5B57\u7B26(\u4E0D\u5FF5)\u3002\u591A\u4E2A\u5B57\u7B26\u7528\u82F1\u6587\u9017\u53F7\u5206\u5F00,\u4F8B\u5982:#,*,|\u3002\u7559\u7A7A\u5C31\u662F\u4E0D\u8FC7\u6EE4\u3002").addText(
       (t) => t.setPlaceholder("#,*,|").setValue(this.plugin.settings.filterChars).onChange(async (v) => {
         this.plugin.settings.filterChars = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian.Setting(containerEl).setName("\u66FF\u6362\u5B57\u7B26").setDesc('\u6717\u8BFB\u524D\u628A\u67D0\u4E9B\u5B57\u7B26\u6362\u6210\u522B\u7684\u5B57\u7B26\u3002\u591A\u6761\u89C4\u5219\u7528\u82F1\u6587\u9017\u53F7\u5206\u5F00,\u89C4\u5219\u91CC"\u8981\u66FF\u6362\u7684"\u548C"\u6362\u6210\u4EC0\u4E48"\u7528\u4E0B\u5212\u7EBF\u9694\u5F00,\u4F8B\u5982://_*, &&_^ \u8868\u793A\u628A\u6240\u6709 // \u6362\u6210 *\u3001\u628A\u6240\u6709 && \u6362\u6210 ^\u3002\u60F3\u66FF\u6362\u7684\u5C31\u662F\u4E0B\u5212\u7EBF\u65F6\u53EF\u4EE5\u7528 =>,\u4F8B\u5982:_=>, &=>^\u3002\u7559\u7A7A\u5C31\u662F\u4E0D\u66FF\u6362\u3002').addText(
+      (t) => t.setPlaceholder("//_*, &&_^").setValue(this.plugin.settings.replaceChars).onChange(async (v) => {
+        this.plugin.settings.replaceChars = v;
         await this.plugin.saveSettings();
       })
     );
