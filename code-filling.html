@@ -176,6 +176,31 @@
             font-size: 12px;
             color: #ce9178;
         }
+
+        /* 粘贴的 Markdown 表格:按内容自适应宽度,不要撑满整行 */
+        #tabContents table {
+            width: auto;
+            max-width: 100%;
+            margin: 10px 0;
+        }
+
+        /* Tab 级倒计时(Ctrl+点击 Tab 时显示) */
+        .tab-countdown {
+            display: inline-block;
+            margin: 0 0 12px 0;
+            padding: 6px 18px;
+            font-family: monospace;
+            font-size: 26px;
+            font-weight: bold;
+            color: #ffcc00;
+            background: #333;
+            border: 1px solid #555;
+            border-radius: 6px;
+        }
+        .tab-countdown.done {
+            color: #fff;
+            background: #ff6666 !important;
+        }
     </style>
 </head>
 <body>
@@ -234,6 +259,88 @@
 
     // Timer management for inputs
     const inputTimers = {};
+    // Tab-level countdown timers, keyed by tab id
+    const tabCountdownTimers = {};
+
+    // Cancel all running timers on inputs and clear their values/state
+    function clearTabInputs(tabContent) {
+        tabContent.querySelectorAll('input').forEach(input => {
+            if (input.dataset.timerId) {
+                const timerId = parseInt(input.dataset.timerId, 10);
+                clearInterval(timerId);
+                delete inputTimers[timerId];
+                delete input.dataset.timerStarted;
+                delete input.dataset.timerTotalSeconds;
+                delete input.dataset.timerOriginal;
+                delete input.dataset.timerStartTime;
+                delete input.dataset.timerId;
+            }
+            input.value = '';
+            input.dataset.charIndex = 0;
+            input.className = '';
+            input.style.background = '';
+        });
+    }
+
+    // Add the 💡 notification indicator to a tab
+    function notifyTab(tabId) {
+        const tab = document.querySelector(`.tab[data-tab-id="${tabId}"]`);
+        if (tab && !tab.textContent.includes('💡')) {
+            const closeBtn = tab.querySelector('.tab-close');
+            const tabName = tab.dataset.tabName || tab.textContent.replace('×', '').trim().replace('💡', '').trim();
+            tab.dataset.tabName = tabName;
+            if (closeBtn) {
+                tab.innerHTML = `${tabName} 💡<span class="tab-close" data-close="${tabId}">×</span>`;
+            }
+        }
+    }
+
+    function clearTabCountdown(tabId) {
+        const entry = tabCountdownTimers[tabId];
+        if (entry) {
+            clearInterval(entry.interval);
+            delete tabCountdownTimers[tabId];
+        }
+        // Also remove any finished countdown left in the tab (its map entry is already gone)
+        const tabContent = document.getElementById(`tab-content-${tabId}`);
+        if (tabContent) {
+            tabContent.querySelectorAll('.tab-countdown').forEach(el => el.remove());
+        }
+    }
+
+    // Start one shared countdown inside a tab (do not clear existing inputs)
+    function startTabCountdown(tabId, minutes) {
+        const tabContent = document.getElementById(`tab-content-${tabId}`);
+        if (!tabContent) return;
+        clearTabCountdown(tabId);
+
+        const el = document.createElement('div');
+        el.className = 'tab-countdown';
+        tabContent.insertBefore(el, tabContent.firstChild);
+
+        const totalSeconds = minutes * 60;
+        const startTime = Date.now();
+        const update = () => {
+            const elapsed = Math.floor((Date.now() - startTime) / 1000);
+            const remaining = totalSeconds - elapsed;
+            if (remaining <= 0) {
+                clearInterval(timerId);
+                delete tabCountdownTimers[tabId];
+                el.textContent = '⏰ 时间到';
+                // el.classList.add('done');
+                const ding = document.getElementById('dingSound');
+                if (ding) ding.play();
+                notifyTab(tabId);
+                return;
+            }
+            const mins = Math.floor(remaining / 60);
+            const secs = remaining % 60;
+            el.textContent = `⏰ ${mins}:${secs.toString().padStart(2, '0')}`;
+        };
+        const timerId = setInterval(update, 250);
+        tabCountdownTimers[tabId] = { interval: timerId, el };
+        update();
+    }
 
     // Helper function to start timer for an input
     function startTimerForInput(input, minutes) {
@@ -299,37 +406,17 @@
             if (e.target.classList.contains('tab-close')) {
                 closeTab(e.target.dataset.close);
             } else if (e.ctrlKey && e.altKey && e.shiftKey) {
-                // Ctrl+Alt+Shift click on tab: start 10m timer for all inputs
-                const tabContent = document.getElementById(`tab-content-${id}`);
-                if (tabContent) {
-                    tabContent.querySelectorAll('input').forEach(input => {
-                        startTimerForInput(input, 10);
-                    });
-                }
+                // Ctrl+Alt+Shift click on tab: start a 10m tab countdown
+                startTabCountdown(id, 10);
             } else if (e.ctrlKey && e.shiftKey) {
-                // Ctrl+Shift click on tab: start 15m timer for all inputs
-                const tabContent = document.getElementById(`tab-content-${id}`);
-                if (tabContent) {
-                    tabContent.querySelectorAll('input').forEach(input => {
-                        startTimerForInput(input, 15);
-                    });
-                }
+                // Ctrl+Shift click on tab: start a 15m tab countdown
+                startTabCountdown(id, 15);
             } else if (e.ctrlKey && e.altKey) {
-                // Ctrl+Alt click on tab: start 2m timer for all inputs
-                const tabContent = document.getElementById(`tab-content-${id}`);
-                if (tabContent) {
-                    tabContent.querySelectorAll('input').forEach(input => {
-                        startTimerForInput(input, 2);
-                    });
-                }
+                // Ctrl+Alt click on tab: start a 2m tab countdown
+                startTabCountdown(id, 2);
             } else if (e.ctrlKey) {
-                // Ctrl click on tab: start 5m timer for all inputs
-                const tabContent = document.getElementById(`tab-content-${id}`);
-                if (tabContent) {
-                    tabContent.querySelectorAll('input').forEach(input => {
-                        startTimerForInput(input, 5);
-                    });
-                }
+                // Ctrl click on tab: start a 5m tab countdown
+                startTabCountdown(id, 5);
             } else if (e.altKey) {
                 // Alt + click to rename tab
                 const newName = prompt('Enter new tab name:', tab.textContent.replace('×', '').trim());
@@ -385,6 +472,7 @@
         const wasActive = activeTabId === id;
         const isLastTab = document.querySelectorAll('.tab').length <= 1;
 
+        clearTabCountdown(id);
         tab.remove();
         content.remove();
 
@@ -412,6 +500,78 @@
     // Add tab button handler
     addTabBtn.addEventListener('click', addNewTab);
 
+    function escapeTableText(s) {
+        return String(s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    // Split a markdown table row like "| a | b |" into trimmed cells
+    function splitTableRow(line) {
+        let t = String(line).trim();
+        if (t.startsWith('|')) t = t.slice(1);
+        if (t.endsWith('|')) t = t.slice(0, -1);
+        return t.split('|').map(s => s.trim());
+    }
+
+    // Separator row: cells are only dashes with optional alignment colons, e.g. "| --- | :---: |"
+    function isTableSeparatorLine(line) {
+        const t = String(line).trim();
+        if (!t.includes('|')) return false;
+        const cells = splitTableRow(t);
+        return cells.length > 0 && cells.every(c => /^:?-+:?$/.test(c));
+    }
+
+    function buildTableHtml(header, aligns, rows) {
+        const cols = header.length;
+        const cell = (tag, text, idx) => {
+            const align = aligns[idx] ? ` style="text-align: ${aligns[idx]}"` : '';
+            return `<${tag}${align}>${escapeTableText(text)}</${tag}>`;
+        };
+        let html = '<table><thead><tr>';
+        for (let c = 0; c < cols; c++) html += cell('th', header[c] || '', c);
+        html += '</tr></thead><tbody>';
+        rows.forEach(row => {
+            html += '<tr>';
+            for (let c = 0; c < cols; c++) html += cell('td', row[c] || '', c);
+            html += '</tr>';
+        });
+        html += '</tbody></table>';
+        return html;
+    }
+
+    // Convert markdown tables in pasted text to HTML tables; other lines stay as-is
+    function renderMarkdownTables(text) {
+        const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+        const out = [];
+        let i = 0;
+        while (i < lines.length) {
+            if (i + 1 < lines.length && lines[i].includes('|') && isTableSeparatorLine(lines[i + 1])) {
+                const header = splitTableRow(lines[i]);
+                const aligns = splitTableRow(lines[i + 1]).map(c => {
+                    const left = c.startsWith(':');
+                    const right = c.endsWith(':');
+                    return left && right ? 'center' : right ? 'right' : left ? 'left' : '';
+                });
+                let j = i + 2;
+                const rows = [];
+                while (j < lines.length && lines[j].trim() !== '' && lines[j].includes('|')) {
+                    rows.push(splitTableRow(lines[j]));
+                    j++;
+                }
+                out.push(buildTableHtml(header, aligns, rows));
+                i = j;
+            } else {
+                out.push(lines[i]);
+                i++;
+            }
+        }
+        return out.join('\n');
+    }
+
     // Global Ctrl+V handler - pastes to active tab only
     window.addEventListener('keydown', (event) => {
         if (event.key === "v" && event.ctrlKey) {
@@ -425,6 +585,8 @@
             const clipboardText = navigator.clipboard.readText();
 
             clipboardText.then(text => {
+                // Render markdown tables first, then turn {{ }} / ~ ~ markers into inputs
+                text = renderMarkdownTables(text);
                 // Set innerHTML directly - browser will parse <input> tags as actual elements
                 text = text.replaceAll("{{", "<input placeholder='").replaceAll("}}", "'>")
                     .replaceAll("~~", "'>").replaceAll("~", "<input placeholder='")
@@ -831,21 +993,8 @@
         const codeElement = document.getElementById(`code-${activeTabId}`);
         if (!codeElement) return;
 
-        codeElement.querySelectorAll('input').forEach(input => {
-            if (input.dataset.timerId) {
-                const timerId = parseInt(input.dataset.timerId, 10);
-                clearInterval(timerId);
-                delete inputTimers[timerId];
-                delete input.dataset.timerStarted;
-                delete input.dataset.timerTotalSeconds;
-                delete input.dataset.timerOriginal;
-                delete input.dataset.timerStartTime;
-                delete input.dataset.timerId;
-            }
-            input.value = '';
-            input.dataset.charIndex = 0;
-            input.className = '';
-        });
+        clearTabCountdown(activeTabId);
+        clearTabInputs(codeElement);
     });
 
     // Initialize with one tab
@@ -876,7 +1025,7 @@
 
             <h3>计时器提示</h3>
             <table>
-                <tr><td>到点提示</td><td>输入框变红 + 播放音效 + Tab 标题出现 💡</td></tr>
+                <tr><td>到点提示</td><td>输入框/Tab 倒计时变红 + 播放音效 + Tab 标题出现 💡</td></tr>
                 <tr><td>点击变红的输入框</td><td>清空输入框及计时器</td></tr>
             </table>
 
@@ -886,19 +1035,19 @@
                 <tr><td><kbd>Alt</kbd>+点击</td><td>重命名 Tab</td></tr>
                 <tr><td>点击 ×</td><td>关闭 Tab</td></tr>
                 <tr><td>点击 + Add Tab</td><td>新建 Tab</td></tr>
-                <tr><td><kbd>Ctrl</kbd>+点击 Tab</td><td>Tab 内所有输入框启动 5 分钟倒计时</td></tr>
-                <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+点击 Tab</td><td>Tab 内所有输入框启动 15 分钟倒计时</td></tr>
-                <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+点击 Tab</td><td>Tab 内所有输入框启动 2 分钟倒计时</td></tr>
-                <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+点击 Tab</td><td>Tab 内所有输入框启动 10 分钟倒计时</td></tr>
+                <tr><td><kbd>Ctrl</kbd>+点击 Tab</td><td>启动 5 分钟倒计时（Tab 内共用一个）</td></tr>
+                <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+点击 Tab</td><td>启动 15 分钟倒计时（Tab 内共用一个）</td></tr>
+                <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+点击 Tab</td><td>启动 2 分钟倒计时（Tab 内共用一个）</td></tr>
+                <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+点击 Tab</td><td>启动 10 分钟倒计时（Tab 内共用一个）</td></tr>
             </table>
 
             <h3>全局</h3>
             <table>
-                <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td>粘贴代码（<code>{{ }}</code> 与 <code>~ ~</code> 自动转为输入框）</td></tr>
+                <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td>粘贴代码或 Markdown 表格（表格自动渲染，<code>{{ }}</code> 与 <code>~ ~</code> 自动转为输入框）</td></tr>
                 <tr><td><kbd>F3</kbd></td><td>切换注释显隐</td></tr>
                 <tr><td><kbd>Ctrl</kbd>+<kbd>H</kbd></td><td>显示/隐藏此弹窗</td></tr>
                 <tr><td><kbd>Esc</kbd></td><td>关闭此弹窗</td></tr>
-                <tr><td>点击标题 "CODE FILLING"</td><td>清空当前 Tab 所有输入框及计时器</td></tr>
+                <tr><td>点击标题 "CODE FILLING"</td><td>清空当前 Tab 所有输入框、倒计时及计时器</td></tr>
             </table>
         </div>
     </div>

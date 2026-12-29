@@ -183,15 +183,15 @@
         return fallback;
     }
 
-    // 去掉中文,只留英文/数字/常用符号
-    function filterChineseText(text) {
-        return String(text || '')
-            .replace(CJK_RE, '')
-            // 中文被挖掉之后会留下一堆空格和空行,顺手收一下
-            .replace(/[ \t]{2,}/g, ' ')
-            .replace(/[ \t]+\n/g, '\n')
-            .replace(/\n{3,}/g, '\n\n')
-            .trim();
+    // 在第一次出现中文(汉字/中文标点/全角字符)的地方截断,后面的全部不要
+    function truncateAtChinese(text) {
+        const s = String(text || '');
+        for (let i = 0; i < s.length; ) {
+            const cp = s.codePointAt(i);
+            if (isCjkChar(String.fromCodePoint(cp))) return s.slice(0, i).trim();
+            i += cp > 0xffff ? 2 : 1;
+        }
+        return s.trim();
     }
 
     // 面板里填的"要忽略的字符":多个用英文逗号(中文逗号也行)分隔,
@@ -248,16 +248,16 @@
         return parts.map((p) => p + ' ' + p).join(' ');
     }
 
-    // 拿到要念的文本:先挖掉面板里填的"要忽略的字符",英文角色再自动滤掉中文,
+    // 拿到要念的文本:先挖掉面板里填的"要忽略的字符",英文角色再在第一次出现中文处截断,
     // 开了"复读"最后切成句子重复两遍。
-    // 英文角色(右键 / Alt+2 / 面板「朗读选中」)一律跳过中文,只念英文/数字;
-    // 中文角色(中键)不滤,免得把中文段落滤空。
+    // 英文角色(右键 / Alt+2 / 面板「朗读选中」)只念第一个中文之前的英文/数字;
+    // 中文角色(中键)不截断,免得把中文段落截空。
     function prepareText(text, isZh) {
         let t = String(text || '').trim();
         if (!t) return '';
         t = stripIgnoredChars(t).trim();
         if (!t) return '';
-        if (!isZh) t = filterChineseText(t).trim();
+        if (!isZh) t = truncateAtChinese(t).trim();
         if (!t) return '';
         if (settings.doubleSentence) t = repeatSentences(t);
         return t;
@@ -903,7 +903,7 @@
         let text = getSelectedText(target);
         if (!text || !text.trim()) text = highlightedText();
         if (!text || !text.trim()) return false;
-        // 全是符号数字、滤完就空了,这时候不该清选区
+        // 全是符号数字、截完就空了,这时候不该清选区
         if (!prepareText(text, isZh)) return false;
         const ok = speak(text, isZh);
         // 朗读后清掉手动选区,免得高亮还在但蓝色选区还留着
@@ -922,7 +922,7 @@
         if (!text || !text.trim()) text = highlightedText();
         // 没选到字就不管,也不拦页面自己的 Alt+2
         if (!text || !text.trim()) return;
-        // 英文角色会自动滤掉中文,滤完只剩符号数字的话没什么可念的,别拦页面自己的 Alt+2
+        // 英文角色会在中文处截断,截完只剩符号数字的话没什么可念的,别拦页面自己的 Alt+2
         if (!prepareText(text, false)) return;
 
         e.preventDefault();
@@ -1341,7 +1341,7 @@
         module.exports = {
             getSelectedText, clearSelection, clamp, speak, stop, speakSelection,
             findBlock, ownTextLength, highlightBlock, clearHighlight,
-            filterChineseText, prepareText
+            truncateAtChinese, prepareText
         };
     }
 })();
