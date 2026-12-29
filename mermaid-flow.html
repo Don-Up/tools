@@ -179,6 +179,20 @@
             white-space: pre-wrap;
         }
 
+        /* Tab 级倒计时(Ctrl+点击 Tab 时显示) */
+        .tab-countdown {
+            display: inline-block;
+            margin: 0 0 12px 0;
+            padding: 6px 18px;
+            font-family: monospace;
+            font-size: 26px;
+            font-weight: bold;
+            color: #ffcc00;
+            background: #333;
+            border: 1px solid #555;
+            border-radius: 6px;
+        }
+
         /* ---------- 帮助弹窗 ---------- */
         .help-overlay {
             position: fixed;
@@ -311,8 +325,10 @@
         <h3>Tab</h3>
         <ul>
             <li><kbd>Alt</kbd>+点击 —— 重命名 Tab</li>
-            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+点击 —— 本图所有填空开始 2 分钟倒计时</li>
-            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+点击 —— 本图所有填空开始 10 分钟倒计时</li>
+            <li><kbd>Ctrl</kbd>+点击 —— 启动 5 分钟倒计时（本图共用一个）</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+点击 —— 启动 15 分钟倒计时（本图共用一个）</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+点击 —— 启动 2 分钟倒计时（本图共用一个）</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+点击 —— 启动 10 分钟倒计时（本图共用一个）</li>
             <li>点击 <b>×</b> —— 关闭该 Tab（最后一个 Tab 关掉会自动新建一个）</li>
         </ul>
 
@@ -338,8 +354,8 @@
         </ul>
 
         <div class="help-note">
-            源码写法：节点标签里用 <b>~答案~</b> 或 <b>~答案~~</b> 标记填空，例如
-            <code>A["开始 ~Start~~"]</code>；粘贴的源码里 HTML 转义过的 <code>&amp;gt;</code> 会自动还原成 <code>&gt;</code>。<br>
+            源码写法：节点标签里用 <b>~答案~</b>、<b>~答案~~</b> 或 <b>{{答案}}</b> 标记填空，例如
+            <code>A["开始 ~Start~~"]</code> 或 <code>A["开始 {{Start}}"]</code>；粘贴的源码里 HTML 转义过的 <code>&amp;gt;</code> 会自动还原成 <code>&gt;</code>。<br>
             标签里可以用 <code>&lt;small&gt;…&lt;/small&gt;</code> 加小字注释（12px 灰色），例如
             <code>A["写参数模型&lt;small&gt;把模型转成 JSON Schema&lt;/small&gt;"]</code>。
         </div>
@@ -354,7 +370,7 @@
     // ============================================================
 
     // ---------- 填空哨兵 ----------
-    // 节点标签里的 ~答案~ / ~答案~~ 表示一个填空。
+    // 节点标签里的 ~答案~ / ~答案~~ / {{答案}} 表示一个填空。
     // mermaid 的标签用双引号包住，没法直接在里面塞 <input placeholder="xxx">
     // （HTML 里的双引号会把标签截断，mermaid 解析失败）。
     // 做法（参考 test.html）：渲染前先把 ~答案~~ 换成哨兵字符，
@@ -371,6 +387,8 @@
 
     // Timer management for inputs
     const inputTimers = {};
+    // Tab-level countdown timers, keyed by tab id
+    const tabCountdownTimers = {};
 
     // Add notification indicator to tab
     function addTabNotification(tabId) {
@@ -458,6 +476,52 @@
         delete input.dataset.timerId;
     }
 
+    function clearTabCountdown(tabId) {
+        const entry = tabCountdownTimers[tabId];
+        if (entry) {
+            clearInterval(entry.interval);
+            delete tabCountdownTimers[tabId];
+        }
+        // 到点后计时器记录已删,这里把残留的倒计时元素也一并清掉
+        const tabContent = document.getElementById(`tab-content-${tabId}`);
+        if (tabContent) {
+            tabContent.querySelectorAll('.tab-countdown').forEach(el => el.remove());
+        }
+    }
+
+    // 在 Tab 顶部放一个整体倒计时(不动现有填空)
+    function startTabCountdown(tabId, minutes) {
+        const tabContent = document.getElementById(`tab-content-${tabId}`);
+        if (!tabContent) return;
+        clearTabCountdown(tabId);
+
+        const el = document.createElement('div');
+        el.className = 'tab-countdown';
+        tabContent.insertBefore(el, tabContent.firstChild);
+
+        const totalSeconds = minutes * 60;
+        const startTime = Date.now();
+        const update = () => {
+            const elapsed = Math.floor((Date.now() - startTime) / 1000);
+            const remaining = totalSeconds - elapsed;
+            if (remaining <= 0) {
+                clearInterval(timerId);
+                delete tabCountdownTimers[tabId];
+                el.textContent = '⏰ 时间到';
+                const ding = document.getElementById('dingSound');
+                if (ding) ding.play();
+                addTabNotification(tabId);
+                return;
+            }
+            const mins = Math.floor(remaining / 60);
+            const secs = remaining % 60;
+            el.textContent = `⏰ ${mins}:${secs.toString().padStart(2, '0')}`;
+        };
+        const timerId = setInterval(update, 250);
+        tabCountdownTimers[tabId] = { interval: timerId, el };
+        update();
+    }
+
     const tabContainer = document.getElementById('tabContainer');
     const tabContents = document.getElementById('tabContents');
     const addTabBtn = document.getElementById('addTabBtn');
@@ -472,11 +536,17 @@
             if (e.target.classList.contains('tab-close')) {
                 closeTab(e.target.dataset.close);
             } else if (e.ctrlKey && e.altKey && e.shiftKey) {
-                // Ctrl+Alt+Shift click on tab: start 10m timer for all inputs
-                startTimerForAllInputs(id, 10);
+                // Ctrl+Alt+Shift click on tab: start a 10m tab countdown
+                startTabCountdown(id, 10);
+            } else if (e.ctrlKey && e.shiftKey) {
+                // Ctrl+Shift click on tab: start a 15m tab countdown
+                startTabCountdown(id, 15);
             } else if (e.ctrlKey && e.altKey) {
-                // Ctrl+Alt click on tab: start 2m timer for all inputs
-                startTimerForAllInputs(id, 2);
+                // Ctrl+Alt click on tab: start a 2m tab countdown
+                startTabCountdown(id, 2);
+            } else if (e.ctrlKey) {
+                // Ctrl click on tab: start a 5m tab countdown
+                startTabCountdown(id, 5);
             } else if (e.altKey) {
                 // Alt + click to rename tab
                 const newName = prompt('Enter new tab name:', tab.textContent.replace('×', '').trim());
@@ -498,7 +568,7 @@
         content.innerHTML = `
             <div class="paste-hint">
                 按下 <code>Ctrl+V</code> 粘贴 mermaid 流程图源码<br>
-                节点标签里用 <code>~答案~</code> 或 <code>~答案~~</code> 标记填空，例如 <code>A["开始 ~Start~~"]</code><br>
+                节点标签里用 <code>~答案~</code>、<code>~答案~~</code> 或 <code>{{答案}}</code> 标记填空，例如 <code>A["开始 ~Start~~"]</code> 或 <code>A["开始 {{Start}}"]</code><br>
                 按下 <code>Alt+1</code> 查看操作提示
             </div>
             <div class="flow-container" id="flow-container-${id}"></div>
@@ -528,6 +598,7 @@
         const isLastTab = document.querySelectorAll('.tab').length <= 1;
 
         // 关闭前停掉该 Tab 里所有倒计时
+        clearTabCountdown(id);
         content.querySelectorAll('input').forEach(el => stopTimerForInput(el));
 
         tab.remove();
@@ -640,7 +711,7 @@
     //    后面整行都被吞成连线文字，最后报
     //    "Expecting 'LINK', 'UNICODE_TEXT', 'EDGE_TEXT', got 'STR'"。
     //    test.html 之所以能正常解析，正是因为它的 extractSource() 解了实体。
-    // 2) 再把 ~答案~ / ~答案~~ 换成哨兵字符，渲染完再换回真正的 <input>。
+    // 2) 再把 ~答案~ / ~答案~~ / {{答案}} 换成哨兵字符，渲染完再换回真正的 <input>。
     function decodeEntities(text) {
         return text
             .replace(/&#(\d+);/g, (m, d) => {
@@ -667,7 +738,9 @@
             // ~答案~ 和 ~答案~~ 都支持（test.html 只认 ~答案~~，这里放宽）
             .replace(/~{1,2}([^~]+)~{1,2}/g, (all, answer) => OPEN + answer.trim() + CLOSE)
             // 剩下的落单 ~ 直接去掉，避免 mermaid 词法报错
-            .replace(/~/g, '');
+            .replace(/~/g, '')
+            // {{答案}} 和 ~答案~ 一样,也换成哨兵
+            .replace(/\{\{([\s\S]+?)\}\}/g, (all, answer) => OPEN + answer.trim() + CLOSE);
     }
 
     // 把流程图源码渲染到指定 Tab
@@ -972,15 +1045,6 @@
                     input.style.background = '#666';
                 });
             }
-        });
-    }
-
-    // 给某个 Tab 里所有 input 启动倒计时
-    function startTimerForAllInputs(tabId, minutes) {
-        const tabContent = document.getElementById(`tab-content-${tabId}`);
-        if (!tabContent) return;
-        tabContent.querySelectorAll('input').forEach(input => {
-            startTimerForInput(input, minutes);
         });
     }
 
