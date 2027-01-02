@@ -698,6 +698,7 @@
                     isCurrentSaved = true;
                     setSaveButtonState();
                     renderMarkers();
+                    scrollMarkerListToBottom();
                 }
             } catch (err) {
                 console.error('[yt] load markers failed:', err);
@@ -778,17 +779,24 @@
                 if (Math.abs(last.time - endTime) > 0.01) {
                     last.time = endTime;
                     renderMarkers();
+                    scrollMarkerListToBottom();
                 }
                 return true;
             }
             markers.push({ id: nextMarkerId++, time: endTime, looping: false, favorite: false, isEnd: true });
             renderMarkers();
+            scrollMarkerListToBottom();
             return true;
         }
 
         function tryUpdateEndMarker(retries) {
             if (updateEndMarker()) return;
             if (retries > 0) setTimeout(() => tryUpdateEndMarker(retries - 1), 500);
+        }
+
+        function scrollMarkerListToBottom() {
+            const list = document.getElementById('markerList');
+            list.scrollTop = list.scrollHeight;
         }
 
         function renderMarkers() {
@@ -969,8 +977,7 @@
                 const targetIdx = newIdx - (autoLoopOffset - 1);
                 if (targetIdx >= 1) startLoopAt(targetIdx);
             }
-            const list = document.getElementById('markerList');
-            list.scrollTop = list.scrollHeight;
+            scrollMarkerListToBottom();
         }
 
         function deleteMarker(idx) {
@@ -1197,6 +1204,7 @@
         });
 
         renderMarkers();
+        scrollMarkerListToBottom();
         setSaveButtonState();
     </script>
 </body>
