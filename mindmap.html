@@ -139,6 +139,17 @@
             box-sizing: border-box;
         }
 
+        /* **** 及以上开头的节点:默认隐藏,按 Alt+Q 切换 */
+        .mindmap-hidden {
+            display: none !important;
+        }
+        body.show-hidden .mindmap-node.mindmap-hidden {
+            display: inline-block !important;
+        }
+        body.show-hidden br.mindmap-hidden {
+            display: inline !important;
+        }
+
         /* 根节点（层级0） */
         .node-level-0 {
             font-size: 18px;
@@ -625,10 +636,11 @@
         textLines.forEach(line => {
             const starMatch = line.match(/^\*+/);
             let level = 0;
+            let starCount = 0;
             let content = line;
 
             if (starMatch) {
-                const starCount = starMatch[0].length;
+                starCount = starMatch[0].length;
                 level = starCount - 1;
                 content = line.replace(/^\*+/, '').trim();
             }
@@ -641,7 +653,23 @@
             });
 
             level = Math.min(level, 4);
-            nodes.push({level, content: processedContent, originalContent: originalContent});
+            nodes.push({level, starCount, content: processedContent, originalContent: originalContent, hidden: false});
+        });
+
+        // 四级及以上标题(****、***** ...):看它上方最近的上一级标题,
+        // 上一级标题里有填空时默认隐藏,等那些填空都显示答案后再自动显示;
+        // 上一级标题没有填空则直接显示。
+        const lastNodeByStarCount = new Map();
+        nodes.forEach(node => {
+            if (node.starCount >= 2) {
+                const parent = lastNodeByStarCount.get(node.starCount - 1) || null;
+                if (node.starCount >= 4) {
+                    node.parentNode = parent;
+                    node.waitForParent = !!(parent && /<input\b/i.test(parent.content));
+                    node.hidden = node.waitForParent || !!(parent && parent.hidden);
+                }
+                lastNodeByStarCount.set(node.starCount, node);
+            }
         });
 
         // 渲染思维导图
@@ -659,19 +687,68 @@
                 ul.append(document.createElement("hr"));
             } else {
                 const li = document.createElement('li');
-                li.className = `mindmap-node node-level-${node.level}`;
+                li.className = `mindmap-node node-level-${node.level}${node.hidden ? ' mindmap-hidden' : ''}`;
                 li.innerHTML = node.content;
                 li.addEventListener("click", () => {
                     speakText(node.originalContent, false, li);
                 });
+                node.el = li;
                 ul.appendChild(li);
                 const br = document.createElement('br');
+                if (node.hidden) br.className = 'mindmap-hidden';
+                node.br = br;
                 ul.appendChild(br);
             }
         });
 
+        // 记录需要自动显示/隐藏的节点:上一级标题隐藏时跟着隐藏,
+        // 上一级标题的填空没全部答出时也保持隐藏
+        const autoHideRules = [];
+        nodes.forEach(node => {
+            if (node.starCount >= 4 && node.el && node.parentNode && node.parentNode.el) {
+                const rule = {
+                    li: node.el,
+                    br: node.br,
+                    parentRule: null,
+                    inputs: Array.from(node.parentNode.el.querySelectorAll('input')),
+                    visible: !node.hidden
+                };
+                node.autoHideRule = rule;
+                autoHideRules.push(rule);
+            }
+        });
+        nodes.forEach(node => {
+            if (node.autoHideRule && node.parentNode && node.parentNode.autoHideRule) {
+                node.autoHideRule.parentRule = node.parentNode.autoHideRule;
+            }
+        });
+        container._autoHideRules = autoHideRules;
+
         container.appendChild(ul);
         initInputs(tabId);
+        syncAutoHiddenNodes(container);
+    }
+
+    // 输入框里现在是否显示着完整答案
+    function isAnswerShown(input) {
+        const target = String(input.dataset.answer || '');
+        const value = String(input.value || '');
+        return value.length > 0 &&
+            value.replaceAll(' ', '').toLowerCase() === target.replaceAll(' ', '').toLowerCase();
+    }
+
+    // 上一级标题显示出来、且它的填空全部显示答案后,自动显示下一级标题;
+    // 上一级标题被隐藏时,下一级标题也跟着隐藏
+    function syncAutoHiddenNodes(container) {
+        const rules = container && container._autoHideRules;
+        if (!rules || !rules.length) return;
+        rules.forEach(rule => {
+            const parentVisible = !rule.parentRule || rule.parentRule.visible;
+            const inputsShown = rule.inputs.length === 0 || rule.inputs.every(isAnswerShown);
+            rule.visible = parentVisible && inputsShown;
+            rule.li.classList.toggle('mindmap-hidden', !rule.visible);
+            if (rule.br) rule.br.classList.toggle('mindmap-hidden', !rule.visible);
+        });
     }
 
     function countChineseCharacters(str) {
@@ -905,6 +982,12 @@
                     }
                 }
             });
+
+            // 输入框内容变化后,同步检查下级标题是否该显示
+            const sync = () => syncAutoHiddenNodes(container);
+            input.addEventListener('input', sync);
+            input.addEventListener('click', sync);
+            input.addEventListener('keydown', sync);
         });
     }
 
@@ -970,6 +1053,36 @@
             }
         });
     }
+
+    // Alt+Q 切换 **** 标题的显示与隐藏。
+    // 中文输入法/浏览器可能把组合键的 keydown 吃掉,所以:
+    //   1) 在 window 捕获阶段监听,先于页面里其它监听器拿到
+    //   2) keyup 做兜底:keydown 被吞掉时 keyup 有时还会派发过来
+    let altQHandled = false;
+    function handleAltQ(e, phase) {
+        const isQ = e.code === 'KeyQ' || (e.key && e.key.toLowerCase() === 'q');
+        const withAlt = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+        if (phase === 'keydown') {
+            altQHandled = false;
+            if (e.repeat) return;
+            if (!isQ || !withAlt) return;
+            altQHandled = true;
+            e.preventDefault();
+            document.body.classList.toggle('show-hidden');
+            return;
+        }
+        // keyup 兜底
+        if (altQHandled) {
+            // 这一轮 keydown 已经切换过了,别再切一次;同时把标记清掉,
+            // 否则 keydown 一直被吞时下一次 keyup 会被误当成已处理
+            altQHandled = false;
+            return;
+        }
+        if (!isQ || !withAlt) return;
+        document.body.classList.toggle('show-hidden');
+    }
+    window.addEventListener('keydown', (e) => handleAltQ(e, 'keydown'), true);
+    window.addEventListener('keyup', (e) => handleAltQ(e, 'keyup'), true);
 
     // Initialize with one tab
     addNewTab();

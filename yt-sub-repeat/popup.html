@@ -18,6 +18,19 @@
 
         <div class="option">
             <label class="switch">
+                <input type="checkbox" id="timedRepeatCheckbox">
+                <span class="slider"></span>
+            </label>
+            <span class="option-label">定时复读（默认 10 秒）</span>
+        </div>
+
+        <div class="field">
+            <label for="timedSecInput">定时秒数</label>
+            <input type="number" id="timedSecInput" min="1" max="600" step="1">
+        </div>
+
+        <div class="option">
+            <label class="switch">
                 <input type="checkbox" id="commaCheckbox">
                 <span class="slider"></span>
             </label>

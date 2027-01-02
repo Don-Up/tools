@@ -2,7 +2,19 @@
 (function () {
   'use strict';
 
-  const DEFAULTS = { repeatEnabled: false, repeatTimes: 2, minPieceSec: 0.25, splitOnComma: false, trackVssId: '' };
+  const DEFAULTS = {
+    repeatEnabled: false,
+    repeatTimes: 2,
+    minPieceSec: 0.25,
+    splitOnComma: false,
+    trackVssId: '',
+    timedRepeatEnabled: false,
+    timedRepeatSec: 10
+  };
+
+  function clampTimedSec(v) {
+    return Math.min(600, Math.max(1, Number(v) || 10));
+  }
 
   function save(patch) {
     try { chrome.storage.local.set(patch, () => {}); } catch (e) { /* 忽略 */ }
@@ -41,6 +53,8 @@
     const times = document.getElementById('timesSelect');
     const minPiece = document.getElementById('minPieceInput');
     const trackSel = document.getElementById('trackSelect');
+    const timed = document.getElementById('timedRepeatCheckbox');
+    const timedSec = document.getElementById('timedSecInput');
     const status = document.getElementById('status');
 
     const stored = await chrome.storage.local.get(Object.keys(DEFAULTS));
@@ -49,12 +63,20 @@
     comma.checked = !!s.splitOnComma;
     times.value = String(s.repeatTimes);
     minPiece.value = String(s.minPieceSec);
+    timed.checked = !!s.timedRepeatEnabled;
+    timedSec.value = String(s.timedRepeatSec);
 
     enabled.addEventListener('change', () => save({ repeatEnabled: enabled.checked }));
     comma.addEventListener('change', () => save({ splitOnComma: comma.checked }));
     times.addEventListener('change', () => save({ repeatTimes: Number(times.value) || 2 }));
     minPiece.addEventListener('change', () => save({ minPieceSec: Math.max(0, Number(minPiece.value) || 0) }));
     trackSel.addEventListener('change', () => save({ trackVssId: trackSel.value }));
+    timed.addEventListener('change', () => save({ timedRepeatEnabled: timed.checked }));
+    timedSec.addEventListener('change', () => {
+      const v = clampTimedSec(timedSec.value);
+      timedSec.value = String(v);
+      save({ timedRepeatSec: v });
+    });
 
     const st = await askStatus();
     if (!st || !st.ok) {

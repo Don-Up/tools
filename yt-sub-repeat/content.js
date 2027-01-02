@@ -22,7 +22,9 @@
     repeatTimes: 2,          // 每段总播放遍数(2 = 听两遍)
     minPieceSec: 0.25,      // 短于此长度的段不重播
     splitOnComma: false,    // 逗号算不算分句边界(默认不算)
-    trackVssId: ''          // 手动指定的字幕轨;空 = 自动选
+    trackVssId: '',         // 手动指定的字幕轨;空 = 自动选
+    timedRepeatEnabled: false, // 定时复读开关(默认关)
+    timedRepeatSec: 10      // 定时复读的片段时长(秒)
   };
 
   let settings = { ...DEFAULTS };
@@ -31,6 +33,7 @@
   let currentTrack = null;   // 正在用的那条轨
   let cues = [];             // 当前轨的 cue
   let state = null;          // 复读状态机
+  let timedState = null;     // 定时复读状态机(见 lib/timed-repeat.js)
   let video = null;
   let internalSeek = null;   // { targetMs, at } —— 插件自己发起的 seek
   let lastTickAt = 0;
@@ -68,6 +71,8 @@
     settings.minPieceSec = Math.max(0, Number(settings.minPieceSec) || 0);
     settings.repeatEnabled = !!settings.repeatEnabled;
     settings.splitOnComma = !!settings.splitOnComma;
+    settings.timedRepeatEnabled = !!settings.timedRepeatEnabled;
+    settings.timedRepeatSec = Math.min(600, Math.max(1, Number(settings.timedRepeatSec) || 10));
   }
 
   function saveSetting(key, value) {
@@ -786,19 +791,38 @@
     const now = Date.now();
     const gap = now - lastTickAt;
     lastTickAt = now;
-    if (!state || !video) return;
+    if (!video) return;
 
     const t = video.currentTime * 1000;
 
     // 标签页在后台、或者播放器卡住:定时器被降频,位置会突然跳很远。
     // 这时候不倒回,只重新对齐状态(否则会一口气倒回好几段)。
     if (document.hidden || gap > TICK_GAP_MS) {
-      state.lastT = t;
+      if (state) state.lastT = t;
+      if (timedState) globalThis.YSRTimedRepeat.reset(timedState, t);
       return;
     }
-    if (!isWatchPage()) { state.lastT = t; return; }
+    if (!isWatchPage()) { if (state) state.lastT = t; return; }
+    if (video.paused || video.ended) {
+      if (state) state.lastT = t;
+      if (timedState) timedState.lastT = t;
+      return;
+    }
+
+    // 定时复读:优先于分句复读(两者都会 seek,同时跑会互相抢)
+    if (settings.timedRepeatEnabled) {
+      if (state) state.lastT = t;
+      if (!timedState) timedState = globalThis.YSRTimedRepeat.createState(t, settings.timedRepeatSec * 1000);
+      const timedSeek = globalThis.YSRTimedRepeat.step(timedState, t);
+      if (timedSeek !== null && timedSeek !== undefined) {
+        internalSeek = { targetMs: timedSeek, at: Date.now() };
+        video.currentTime = timedSeek / 1000;
+      }
+      return;
+    }
+
+    if (!state) return;
     if (!settings.repeatEnabled) { state.lastT = t; return; }
-    if (video.paused || video.ended) { state.lastT = t; return; }
 
     const seekTo = globalThis.YSRReplayState.step(state, t, settings.repeatTimes);
     if (seekTo !== null && seekTo !== undefined) {
@@ -816,7 +840,7 @@
   }
 
   function onSeeking() {
-    if (!state || !video) return;
+    if (!video) return;
     const t = video.currentTime * 1000;
     // 无论哪种情况,这条"内部 seek"记录都要用掉 ——
     // 不清掉的话,它会一直挂到 2 秒后过期,中间用户拖一下进度条
@@ -824,10 +848,15 @@
     const mine = isInternalSeek(t);
     internalSeek = null;
     if (mine) {
-      state.lastT = t;                          // 插件自己倒的:只同步位置
+      // 插件自己倒的:只同步位置
+      if (state) state.lastT = t;
+      if (timedState) timedState.lastT = t;
       return;
     }
-    // 用户拖了进度条(或 YouTube 自己的跳转):重新对齐各段的计数
+    // 用户拖了进度条(或 YouTube 自己的跳转):定时复读从新位置重新起一段
+    if (timedState) globalThis.YSRTimedRepeat.reset(timedState, t);
+    if (!state) return;
+    // 重新对齐各段的计数
     globalThis.YSRReplayState.onUserSeek(state, t, settings.repeatTimes);
     // 屏幕字幕兜底模式:新位置之后的观察结果作废,重新观察
     if (cueSource === 'dom') truncateDomAfter(t);
@@ -859,6 +888,9 @@
     const wasEnabled = changes.repeatEnabled
       ? !!changes.repeatEnabled.oldValue
       : settings.repeatEnabled;
+    const wasTimed = changes.timedRepeatEnabled
+      ? !!changes.timedRepeatEnabled.oldValue
+      : settings.timedRepeatEnabled;
 
     Object.keys(DEFAULTS).forEach(k => {
       if (Object.prototype.hasOwnProperty.call(changes, k)) settings[k] = changes[k].newValue;
@@ -868,6 +900,18 @@
     if (!wasEnabled && settings.repeatEnabled) {
       // 中途打开:当前这段不复读,从下一段开始
       if (state && video) globalThis.YSRReplayState.onEnable(state, video.currentTime * 1000, settings.repeatTimes);
+    }
+    if (changes.timedRepeatEnabled || changes.timedRepeatSec) {
+      if (settings.timedRepeatEnabled && video) {
+        // 打开开关 / 改间隔:从当前位置重新起一段
+        timedState = globalThis.YSRTimedRepeat.createState(video.currentTime * 1000, settings.timedRepeatSec * 1000);
+      } else if (!settings.timedRepeatEnabled) {
+        timedState = null;
+        // 关掉定时复读、回到分句复读:从下一句开始,当前这句不重播
+        if (wasTimed && settings.repeatEnabled && state && video) {
+          globalThis.YSRReplayState.onEnable(state, video.currentTime * 1000, settings.repeatTimes);
+        }
+      }
     }
     if (changes.minPieceSec) {
       if (cueSource === 'dom') rebuildDomPieces();
@@ -910,6 +954,7 @@
     loadSeq++;
     retryTries = 0;
     state = null;
+    timedState = null;
     cues = [];
     tracks = [];
     currentTrack = null;
@@ -967,7 +1012,9 @@
       repeatTimes: settings.repeatTimes,
       minPieceSec: settings.minPieceSec,
       splitOnComma: !!settings.splitOnComma,
-      trackVssId: settings.trackVssId
+      trackVssId: settings.trackVssId,
+      timedRepeatEnabled: !!settings.timedRepeatEnabled,
+      timedRepeatSec: settings.timedRepeatSec
     };
   }
 

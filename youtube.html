@@ -148,6 +148,19 @@
         #deleteMarkersBtn:hover {
             background: #777;
         }
+        .auto-loop-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: #bbb;
+            cursor: pointer;
+            user-select: none;
+        }
+        .auto-loop-row input {
+            accent-color: #ff0000;
+            cursor: pointer;
+        }
         #markerList {
             list-style: none;
             margin: 0;
@@ -405,12 +418,16 @@
             <div class="panel-header">
                 <h3>Markers</h3>
                 <div class="panel-actions">
-                    <input type="number" id="loopCount" class="loop-count" min="0" value="0" title="Loop 次数 (0=无限)">
+                    <input type="number" id="loopCount" class="loop-count" min="0" value="0" title="每个 Loop 段播放次数 (0=无限)">
                     <button id="saveMarkersBtn">Save</button>
                     <button id="deleteMarkersBtn">Clear</button>
                 </div>
             </div>
             <ul id="markerList"></ul>
+            <label class="auto-loop-row" title="新增 Marker 后自动 Loop 最新一段（上一个 Marker 到新 Marker）">
+                <input type="checkbox" id="autoLoopAfterAdd">
+                Add 后自动 Loop
+            </label>
             <button id="addMarkerBtn">Add Marker</button>
         </div>
     </div>
@@ -697,6 +714,8 @@
             }
         }
         document.getElementById('loopCount').value = loopCount;
+        let autoLoopAfterAdd = localStorage.getItem('yt-auto-loop-after-add') === '1';
+        document.getElementById('autoLoopAfterAdd').checked = autoLoopAfterAdd;
         let isCurrentSaved = false;
         let currentLoopRequestId = 0;
         const LOOP_TRANSITION_PAUSE_MS = 250;
@@ -901,13 +920,19 @@
             const time = Math.max(0, player.getCurrentTime() - 0.2);
             const newMarker = { id: nextMarkerId++, time, looping: false, favorite: false, isEnd: false };
             const insertIdx = markers.findIndex(m => m.time > time);
+            let newIdx;
             if (insertIdx === -1) {
                 markers.push(newMarker);
+                newIdx = markers.length - 1;
             } else {
                 markers.splice(insertIdx, 0, newMarker);
+                newIdx = insertIdx;
             }
             renderMarkers();
             persistMarkers();
+            if (autoLoopAfterAdd && newIdx >= 1) {
+                startLoopAt(newIdx);
+            }
         }
 
         function deleteMarker(idx) {
@@ -968,7 +993,7 @@
             player.playVideo();
 
             const isInfinite = loopCount === 0;
-            const totalPlays = isInfinite ? null : loopCount + 1;
+            const totalPlays = isInfinite ? null : loopCount;
             let playsDone = 0;
 
             function loopCheck() {
@@ -1008,6 +1033,10 @@
             const v = parseInt(e.target.value, 10);
             loopCount = isNaN(v) || v < 0 ? 0 : v;
             localStorage.setItem('yt-loop-count', String(loopCount));
+        });
+        document.getElementById('autoLoopAfterAdd').addEventListener('change', (e) => {
+            autoLoopAfterAdd = e.target.checked;
+            localStorage.setItem('yt-auto-loop-after-add', autoLoopAfterAdd ? '1' : '0');
         });
 
         function openFavSaveModal() {

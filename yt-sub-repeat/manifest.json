@@ -19,7 +19,7 @@
     },
     {
       "matches": ["*://*.youtube.com/*"],
-      "js": ["lib/caption-split.js", "lib/replay-state.js", "lib/track-match.js", "lib/timedtext.js", "lib/caption-observer.js", "content.js"],
+      "js": ["lib/caption-split.js", "lib/replay-state.js", "lib/timed-repeat.js", "lib/track-match.js", "lib/timedtext.js", "lib/caption-observer.js", "content.js"],
       "run_at": "document_start"
     }
   ]
