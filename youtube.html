@@ -151,26 +151,30 @@
         .auto-loop-row {
             display: flex;
             align-items: center;
-            gap: 6px;
+            gap: 10px;
             font-size: 12px;
             color: #bbb;
+        }
+        .auto-loop-check {
+            display: flex;
+            align-items: center;
+            gap: 6px;
             cursor: pointer;
             user-select: none;
         }
-        .auto-loop-row input {
+        .auto-loop-check input {
             accent-color: #ff0000;
             cursor: pointer;
         }
         .auto-loop-offset {
             display: flex;
             align-items: center;
-            gap: 6px;
-            font-size: 12px;
-            color: #bbb;
+            gap: 4px;
+            white-space: nowrap;
         }
         .auto-loop-offset input {
-            width: 44px;
-            padding: 3px 6px;
+            width: 40px;
+            padding: 3px 4px;
             font-size: 12px;
             background: #2a2a2a;
             border: 1px solid #444;
@@ -445,14 +449,16 @@
                 </div>
             </div>
             <ul id="markerList"></ul>
-            <label class="auto-loop-row" title="新增 Marker 后自动 Loop 指定的一段：从新 Marker 往前数，1 = 新 Marker 自己的 Loop">
-                <input type="checkbox" id="autoLoopAfterAdd">
-                Add 后自动 Loop
-            </label>
-            <div class="auto-loop-offset">
-                <label for="autoLoopOffset">倒数第</label>
-                <input type="number" id="autoLoopOffset" min="1" step="1" value="1" title="从新 Marker 往前数第几个 Loop（1 = 最新设置的 Loop）">
-                <span>个 Loop</span>
+            <div class="auto-loop-row">
+                <label class="auto-loop-check" title="新增 Marker 后自动 Loop 指定的一段：从新 Marker 往前数，1 = 新 Marker 自己的 Loop">
+                    <input type="checkbox" id="autoLoopAfterAdd">
+                    Add 后自动 Loop
+                </label>
+                <label class="auto-loop-offset" title="从新 Marker 往前数第几个 Loop（1 = 最新设置的 Loop）">
+                    倒数第
+                    <input type="number" id="autoLoopOffset" min="1" step="1" value="1">
+                    个 Loop
+                </label>
             </div>
             <button id="addMarkerBtn">Add Marker</button>
         </div>
