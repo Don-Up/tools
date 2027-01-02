@@ -161,6 +161,27 @@
             accent-color: #ff0000;
             cursor: pointer;
         }
+        .auto-loop-offset {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: #bbb;
+        }
+        .auto-loop-offset input {
+            width: 44px;
+            padding: 3px 6px;
+            font-size: 12px;
+            background: #2a2a2a;
+            border: 1px solid #444;
+            border-radius: 4px;
+            color: #e0e0e0;
+            text-align: center;
+        }
+        .auto-loop-offset input:focus {
+            outline: none;
+            border-color: #6cf;
+        }
         #markerList {
             list-style: none;
             margin: 0;
@@ -424,10 +445,15 @@
                 </div>
             </div>
             <ul id="markerList"></ul>
-            <label class="auto-loop-row" title="新增 Marker 后自动 Loop 最新一段（上一个 Marker 到新 Marker）">
+            <label class="auto-loop-row" title="新增 Marker 后自动 Loop 指定的一段：从新 Marker 往前数，1 = 新 Marker 自己的 Loop">
                 <input type="checkbox" id="autoLoopAfterAdd">
                 Add 后自动 Loop
             </label>
+            <div class="auto-loop-offset">
+                <label for="autoLoopOffset">倒数第</label>
+                <input type="number" id="autoLoopOffset" min="1" step="1" value="1" title="从新 Marker 往前数第几个 Loop（1 = 最新设置的 Loop）">
+                <span>个 Loop</span>
+            </div>
             <button id="addMarkerBtn">Add Marker</button>
         </div>
     </div>
@@ -716,6 +742,9 @@
         document.getElementById('loopCount').value = loopCount;
         let autoLoopAfterAdd = localStorage.getItem('yt-auto-loop-after-add') === '1';
         document.getElementById('autoLoopAfterAdd').checked = autoLoopAfterAdd;
+        let autoLoopOffset = parseInt(localStorage.getItem('yt-auto-loop-offset'), 10);
+        if (isNaN(autoLoopOffset) || autoLoopOffset < 1) autoLoopOffset = 1;
+        document.getElementById('autoLoopOffset').value = autoLoopOffset;
         let isCurrentSaved = false;
         let currentLoopRequestId = 0;
         const LOOP_TRANSITION_PAUSE_MS = 250;
@@ -930,8 +959,9 @@
             }
             renderMarkers();
             persistMarkers();
-            if (autoLoopAfterAdd && newIdx >= 1) {
-                startLoopAt(newIdx);
+            if (autoLoopAfterAdd) {
+                const targetIdx = newIdx - (autoLoopOffset - 1);
+                if (targetIdx >= 1) startLoopAt(targetIdx);
             }
             const list = document.getElementById('markerList');
             list.scrollTop = list.scrollHeight;
@@ -1039,6 +1069,11 @@
         document.getElementById('autoLoopAfterAdd').addEventListener('change', (e) => {
             autoLoopAfterAdd = e.target.checked;
             localStorage.setItem('yt-auto-loop-after-add', autoLoopAfterAdd ? '1' : '0');
+        });
+        document.getElementById('autoLoopOffset').addEventListener('input', (e) => {
+            const v = parseInt(e.target.value, 10);
+            autoLoopOffset = isNaN(v) || v < 1 ? 1 : v;
+            localStorage.setItem('yt-auto-loop-offset', String(autoLoopOffset));
         });
 
         function openFavSaveModal() {
