@@ -933,6 +933,8 @@
             if (autoLoopAfterAdd && newIdx >= 1) {
                 startLoopAt(newIdx);
             }
+            const list = document.getElementById('markerList');
+            list.scrollTop = list.scrollHeight;
         }
 
         function deleteMarker(idx) {
